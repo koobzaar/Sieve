@@ -102,7 +102,9 @@ A ordem é intencional:
 
 1. verificações fixas de spam e exclusões explícitas;
 2. regras prioritárias `allow`/`deny`;
-3. deduplicação persistente;
+3. deduplicação persistente, incluindo o histórico de entregas por usuário (24 horas por padrão em
+   `state.delivery_dedup_seconds`; `0` desativa): reposts não são anunciados de novo nem enviados ao
+   Gemini, a menos que estejam mais baratos;
 4. restrições determinísticas de preço e atributos;
 5. tratamento de ofertas excepcionais;
 6. relevância lexical ponderada com BM25 e roteamento por duas faixas;
@@ -312,7 +314,8 @@ opcional e também exige `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` e o login abaixo
 
 As opções comuns ficam em `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
-`SIEVE_PELANDO_ENABLED`, `SIEVE_TELEGRAM_ENABLED`, `SIEVE_PREFERENCES_ENABLED` e `SIEVE_LOG_LEVEL`.
+`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
+`SIEVE_PREFERENCES_ENABLED` e `SIEVE_LOG_LEVEL`.
 Limites avançados, aliases/regras iniciais e os `chat_ids` opcionais ficam em `config/config.yaml`.
 Sem variáveis de ambiente, o YAML mantém fontes e preferências desativadas. Nunca faça commit
 de tokens, chaves, estado SQLite ou arquivos de sessão do Telegram.
@@ -429,6 +432,15 @@ Todas as fontes começam desativadas no modelo copiado. Ative apenas os adaptado
 | --- | --- | --- | --- |
 | Grupos/canais do Telegram | Qualquer grupo ou canal acessível à conta de usuário | Desativada | Credenciais do Telethon e sessão persistida; `chat_ids` de bootstrap opcionais |
 | [Pelando `/recentes`](https://www.pelando.com.br/recentes) | Site de promoções voltado ao Brasil | Desativada | Sem conta; intervalo, timeout e user agent são opcionais |
+
+As ofertas do Pelando ficam em observação antes da avaliação. Uma oferta nova espera
+`settle_seconds` (padrão 600, `SIEVE_PELANDO_SETTLE_SECONDS`) para a temperatura da comunidade se
+formar; uma oferta que já atinge `pipeline.exceptional_temperature` é liberada na hora. Ofertas já
+avaliadas não são reemitidas a cada consulta. Se uma oferta avaliada esquentar depois, enquanto
+ainda estiver no feed, ela é reavaliada uma única vez, apenas para quem ativou ofertas
+excepcionais, e nunca é reenviada a quem já a recebeu. O estado de observação fica em memória,
+limitado por `watch_limit` e `watch_ttl_seconds`; após reiniciar, as ofertas ainda visíveis no
+feed esperam de novo e replays são descartados.
 
 Ative ou desative cada fonte separadamente em `config/config.yaml`:
 

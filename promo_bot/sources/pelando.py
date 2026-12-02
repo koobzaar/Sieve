@@ -8,7 +8,7 @@ import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from html import unescape as html_unescape
@@ -60,6 +60,17 @@ class PelandoDetail:
 class _DetailCacheEntry:
     detail: PelandoDetail | None
     retry_at: float | None
+
+
+@dataclass(slots=True)
+class _WatchEntry:
+    """In-memory observation of one feed deal while its temperature settles."""
+
+    promotion: Promotion
+    first_seen: float
+    emitted: bool = False
+    emitted_hot: bool = False
+    reobserved: bool = False
 
 
 class _FeedScriptParser(HTMLParser):
@@ -781,6 +792,10 @@ class PelandoSource:
         detail_concurrency: int = 4,
         detail_cache_size: int = 500,
         detail_failure_ttl_seconds: float = 300,
+        settle_seconds: float = 0,
+        hot_temperature: int | None = None,
+        watch_limit: int = 1000,
+        watch_ttl_seconds: float = 21_600,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.name = name
@@ -798,6 +813,12 @@ class PelandoSource:
         self.last_modified: str | None = None
         self._detail_cache: OrderedDict[str, _DetailCacheEntry] = OrderedDict()
         self._detail_semaphore = asyncio.Semaphore(self.detail_concurrency)
+        self.settle_seconds = max(0.0, settle_seconds)
+        self.hot_temperature = hot_temperature
+        self.watch_limit = max(1, watch_limit)
+        self.watch_ttl_seconds = max(self.settle_seconds + 1.0, watch_ttl_seconds)
+        # Keyed by native id in first-seen order so expiry pops from the front.
+        self._watch: OrderedDict[str, _WatchEntry] = OrderedDict()
 
     @staticmethod
     def _canonical_detail_url(value: str | None) -> str | None:
@@ -951,7 +972,7 @@ class PelandoSource:
         )
         return promotions
 
-    async def poll_once(self) -> list[Promotion]:
+    async def _poll_feed(self) -> list[Promotion]:
         headers = {"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml"}
         if self.etag:
             headers["If-None-Match"] = self.etag
@@ -964,7 +985,72 @@ class PelandoSource:
         promotions = parse_feed_schema(response.text, source_name=self.name)
         self.etag = response.headers.get("etag", self.etag)
         self.last_modified = response.headers.get("last-modified", self.last_modified)
-        return await self._enrich_details(promotions)
+        return promotions
+
+    async def poll_once(self) -> list[Promotion]:
+        """Fetch and enrich every deal currently in the feed."""
+        return await self._enrich_details(await self._poll_feed())
+
+    def _is_hot(self, promotion: Promotion) -> bool:
+        return (
+            self.hot_temperature is not None
+            and promotion.temperature is not None
+            and promotion.temperature >= self.hot_temperature
+        )
+
+    def _release(self, entry: _WatchEntry) -> Promotion:
+        entry.emitted = True
+        entry.emitted_hot = self._is_hot(entry.promotion)
+        return entry.promotion
+
+    def select_ready(self, observed: list[Promotion]) -> list[Promotion]:
+        """Track feed deals and return only those that should enter the pipeline now.
+
+        A new deal is held for ``settle_seconds`` so its community temperature can
+        develop, unless it is already hot. Unchanged deals already emitted are never
+        re-emitted. A deal emitted while cold is re-emitted once, marked as a
+        temperature reobservation, if it later reaches ``hot_temperature``.
+        """
+        now = self.clock()
+        ready: list[Promotion] = []
+        for promotion in observed:
+            entry = self._watch.get(promotion.id)
+            if entry is None:
+                self._watch[promotion.id] = _WatchEntry(promotion, now)
+                continue
+            entry.promotion = promotion
+            if (
+                entry.emitted
+                and not entry.emitted_hot
+                and not entry.reobserved
+                and self._is_hot(promotion)
+            ):
+                entry.reobserved = True
+                ready.append(
+                    replace(
+                        promotion,
+                        metadata={
+                            **promotion.metadata,
+                            "reobservation": "temperature",
+                        },
+                    )
+                )
+        for entry in self._watch.values():
+            if not entry.emitted and (
+                now - entry.first_seen >= self.settle_seconds
+                or self._is_hot(entry.promotion)
+            ):
+                ready.append(self._release(entry))
+        while self._watch:
+            oldest = next(iter(self._watch.values()))
+            expired = now - oldest.first_seen >= self.watch_ttl_seconds
+            if not expired and len(self._watch) <= self.watch_limit:
+                break
+            self._watch.popitem(last=False)
+            if not oldest.emitted:
+                # Never drop a deal silently when the watch list is full.
+                ready.append(self._release(oldest))
+        return ready
 
     async def _health(self, error: Exception | None) -> None:
         if self.health_reporter:
@@ -973,18 +1059,30 @@ class PelandoSource:
     async def run(self, emit: PromotionEmitter, stop: asyncio.Event) -> None:
         failures = 0
         while not stop.is_set():
+            error: Exception | None = None
             try:
-                promotions = await self.poll_once()
-                for promotion in promotions:
-                    await emit(promotion)
-                failures = 0
-                await self._health(None)
-                delay = self.interval_seconds
+                observed = await self._poll_feed()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                observed = []
+                error = exc
+            try:
+                # Settled deals are released even while the feed is failing.
+                ready = await self._enrich_details(self.select_ready(observed))
+                for promotion in ready:
+                    await emit(promotion)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error = error or exc
+            if error is None:
+                failures = 0
+                await self._health(None)
+                delay = self.interval_seconds
+            else:
                 failures += 1
-                await self._health(exc)
+                await self._health(error)
                 delay = min(900.0, self.interval_seconds * (2 ** min(failures, 4)))
             try:
                 await asyncio.wait_for(stop.wait(), timeout=delay)
@@ -1002,6 +1100,7 @@ def create_pelando_source(
     name: str = "pelando",
     http_client: httpx.AsyncClient,
     health_reporter: HealthReporter | None = None,
+    exceptional_temperature: int | None = None,
 ) -> PelandoSource:
     return PelandoSource(
         client=http_client,
@@ -1018,4 +1117,8 @@ def create_pelando_source(
         detail_failure_ttl_seconds=float(
             settings.get("detail_failure_ttl_seconds", 300)
         ),
+        settle_seconds=float(settings.get("settle_seconds", 0)),
+        hot_temperature=exceptional_temperature,
+        watch_limit=int(settings.get("watch_limit", 1000)),
+        watch_ttl_seconds=float(settings.get("watch_ttl_seconds", 21_600)),
     )

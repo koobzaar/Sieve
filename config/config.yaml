@@ -15,6 +15,8 @@ state:
   corpus_limit: 10000
   retry_limit: 100
   retry_ttl_seconds: 3600
+  # Do not re-announce a deal to the same user within this window unless it got cheaper.
+  delivery_dedup_seconds: 86400
 
 pipeline:
   gemini_evaluation_enabled: ${SIEVE_GEMINI_EVALUATION_ENABLED:-true}
@@ -117,3 +119,7 @@ sources:
       interval_seconds: 120
       timeout_seconds: 20
       user_agent: sieve/1.1.0-beta.2 (+private-use)
+      # Hold new deals so their community temperature can develop; hot deals skip the wait.
+      settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-600}
+      watch_limit: 1000
+      watch_ttl_seconds: 21600

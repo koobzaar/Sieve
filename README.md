@@ -127,7 +127,7 @@ flowchart TD
 | Stage                  | Behaviour                                                                                                                                                                                                                                                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Spam / exclusions / hard rules** | Fixed spam checks run first, followed by live explicit exclusions. Ordered, token-aware `allow`/`deny` rules use the first matching priority, so narrow exceptions can precede broader category denials. |
-| **Deduplication**      | Global native replay protection plus per-user, cross-source URL/product fingerprints for 10 minutes. Equal or higher-priced reposts are suppressed; a lower price becomes the new minimum to beat. |
+| **Deduplication**      | Global native replay protection plus per-user, cross-source URL/product fingerprints for 10 minutes. Equal or higher-priced reposts are suppressed; a lower price becomes the new minimum to beat. Delivered deals are also remembered per user for `state.delivery_dedup_seconds` (24 hours by default, `0` disables), so later reposts are not announced again or sent to Gemini unless cheaper. |
 | **Constraints**        | Reliably matched interest price violations and excluded attributes are discarded before any exceptional bypass. Missing required attributes remain undecided. |
 | **Exceptional bypass** | Normally skips BM25 and the LLM. If a promotion may match an interest but its required attributes cannot be proven, it skips BM25 and goes to Gemini instead. |
 | **BM25**               | Weighted Okapi BM25 (`k1=1.2`, `b=0.75`) with lower `2.0` and experimental upper `7.0` routing thresholds. Importance `0–100` maps to `0.5×–1.5×`. BM25 fails open to Gemini during cold start and alias rebuilds. |
@@ -289,7 +289,8 @@ GEMINI_API_KEY=
 
 Common settings are in `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
-`SIEVE_PELANDO_ENABLED`, `SIEVE_TELEGRAM_ENABLED`, `SIEVE_PREFERENCES_ENABLED` and `SIEVE_LOG_LEVEL`.
+`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
+`SIEVE_PREFERENCES_ENABLED` and `SIEVE_LOG_LEVEL`.
 Advanced limits, initial aliases/rules and optional initial Telegram `chat_ids` stay in
 `config/config.yaml`. Use the bot to add your product interests after startup.
 Without environment overrides, the tracked YAML keeps sources and preferences disabled.
@@ -362,6 +363,14 @@ All sources are disabled in the tracked configuration. Enable only the adapters 
 | --- | --- | --- | --- |
 | Telegram groups/channels | Any groups or channels accessible to your Telegram user account | Disabled | Telethon API credentials and a persisted user session; optional bootstrap `chat_ids` |
 | [Pelando `/recentes`](https://www.pelando.com.br/recentes) | Brazil-focused deal website | Disabled | No account; optional polling interval, timeout, and user agent |
+
+Pelando deals are watched before evaluation. A new deal waits `settle_seconds` (default 600,
+`SIEVE_PELANDO_SETTLE_SECONDS`) so its community temperature can develop; a deal that already
+reaches `pipeline.exceptional_temperature` is released immediately. Deals already evaluated are not
+re-emitted on every poll. If an evaluated deal later becomes hot while still in the feed, it is
+re-checked once, only for users who enabled exceptional offers, and never re-sent to anyone who
+already received it. Watch state is in memory, bounded by `watch_limit` and `watch_ttl_seconds`;
+after a restart, deals still visible in the feed settle again and replays are discarded.
 
 Enable or disable each source independently in `config/config.yaml`:
 

@@ -60,6 +60,7 @@ class AppConfig:
     corpus_limit: int
     retry_limit: int
     retry_ttl_seconds: int
+    delivery_dedup_seconds: int
     memory_limit_mb: int
     profile: str
     aliases: dict[str, list[str]]
@@ -528,6 +529,10 @@ def load_config(path: str | Path) -> AppConfig:
         retry_ttl_seconds=_integer(
             state.get("retry_ttl_seconds", 3_600), "state.retry_ttl_seconds"
         ),
+        delivery_dedup_seconds=_integer(
+            state.get("delivery_dedup_seconds", 86_400),
+            "state.delivery_dedup_seconds",
+        ),
         memory_limit_mb=_integer(
             runtime.get("memory_limit_mb", 220), "runtime.memory_limit_mb"
         ),
@@ -583,6 +588,8 @@ def load_config(path: str | Path) -> AppConfig:
     ):
         if getattr(config, key) <= 0:
             raise ConfigurationError(f"{key} must be positive")
+    if config.delivery_dedup_seconds < 0:
+        raise ConfigurationError("state.delivery_dedup_seconds must be nonnegative")
     if config.cold_start_documents < 0:
         raise ConfigurationError("pipeline.cold_start_documents must be nonnegative")
     if config.bm25_k1 <= 0:
@@ -607,7 +614,17 @@ def load_config(path: str | Path) -> AppConfig:
                     raise ConfigurationError(
                         f"source {source.name}.{key} must be positive"
                     )
-            for key in ("detail_concurrency", "detail_cache_size"):
+            settle = source.settings.get("settle_seconds", 0)
+            if _number(settle, f"source {source.name}.settle_seconds") < 0:
+                raise ConfigurationError(
+                    f"source {source.name}.settle_seconds must be nonnegative"
+                )
+            ttl = source.settings.get("watch_ttl_seconds", 21_600)
+            if _number(ttl, f"source {source.name}.watch_ttl_seconds") <= settle:
+                raise ConfigurationError(
+                    f"source {source.name}.watch_ttl_seconds must exceed settle_seconds"
+                )
+            for key in ("detail_concurrency", "detail_cache_size", "watch_limit"):
                 if (
                     key in source.settings
                     and _integer(source.settings[key], f"source {source.name}.{key}")

@@ -64,6 +64,7 @@ class Service:
             corpus_limit=config.corpus_limit,
             retry_limit=config.retry_limit,
             retry_ttl_seconds=config.retry_ttl_seconds,
+            delivery_dedup_seconds=config.delivery_dedup_seconds,
             gemini_ledger_retention_days=int(
                 config.gemini["ledger_retention_days"]
             ),
@@ -214,6 +215,10 @@ class Service:
                 for parameter in parameters.values()
             ):
                 keyword_arguments["state_store"] = self.store
+            if "exceptional_temperature" in parameters:
+                keyword_arguments["exceptional_temperature"] = (
+                    config.exceptional_temperature
+                )
             self.sources.append(factory(item.settings, **keyword_arguments))
         self.media_resolver.set_telegram_sources(
             {source.name: source for source in self.sources if hasattr(source, "name")}

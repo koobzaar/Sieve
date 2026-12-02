@@ -4,6 +4,19 @@ All notable changes to Sieve are documented here.
 
 ## Unreleased
 
+### Added
+
+- Per-user delivery history (`state.delivery_dedup_seconds`, 24 hours by default): a deal already
+  sent to a user is not announced again, or sent to Gemini, unless its price dropped.
+- Pelando watch window (`settle_seconds`, `SIEVE_PELANDO_SETTLE_SECONDS`, 600 by default): new
+  deals wait for their community temperature to develop, hot deals skip the wait, and a deal that
+  becomes hot after evaluation is re-checked once for users who opted into exceptional offers.
+
+### Changed
+
+- Pelando no longer re-emits every visible deal on each poll, and native replays are rejected
+  before loading any per-user preference snapshot, so replays no longer fill the decision history.
+
 ## 1.1.0-beta.2 - 2026-07-28
 
 ### Added

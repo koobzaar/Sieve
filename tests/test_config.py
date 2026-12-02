@@ -214,6 +214,8 @@ def test_tracked_config_is_complete_safe_and_valid() -> None:
         ("runtime", "shutdown_timeout_seconds", -1),
         ("state", "corpus_limit", 1.5),
         ("state", "retry_limit", -1),
+        ("state", "delivery_dedup_seconds", -1),
+        ("state", "delivery_dedup_seconds", 1.5),
         ("pipeline", "bm25_k1", 0),
         ("pipeline", "bm25_k1", float("nan")),
         ("pipeline", "bm25_b", 1.1),
@@ -331,3 +333,31 @@ def test_runtime_validation_checks_startup_without_opening_state(tmp_path, monke
     monkeypatch.setenv("TELEGRAM_ADMIN_USER_ID", "123")
     validate_runtime_config(load_config(path))
     assert not (tmp_path / "must-not-exist.db").exists()
+
+
+@pytest.mark.parametrize(
+    "settings,message",
+    [
+        ({"settle_seconds": -1}, "settle_seconds must be nonnegative"),
+        ({"settle_seconds": "soon"}, "settle_seconds must be a number"),
+        (
+            {"settle_seconds": 600, "watch_ttl_seconds": 600},
+            "watch_ttl_seconds must exceed settle_seconds",
+        ),
+        ({"watch_limit": 0}, "watch_limit must be positive"),
+    ],
+)
+def test_invalid_pelando_watch_settings_are_rejected(tmp_path, settings, message):
+    data = base_config()
+    data["sources"] = [
+        {
+            "name": "pelando",
+            "factory": "promo_bot.sources.pelando:create_pelando_source",
+            "enabled": False,
+            "settings": settings,
+        }
+    ]
+    path = tmp_path / "config.yaml"
+    write_yaml(path, data)
+    with pytest.raises(ConfigurationError, match=message):
+        load_config(path)

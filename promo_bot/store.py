@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS near_duplicate_suppressions (
 );
 CREATE INDEX IF NOT EXISTS idx_near_duplicate_suppression_time
     ON near_duplicate_suppressions(user_id, suppressed_at);
+CREATE TABLE IF NOT EXISTS delivered_fingerprints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    canonical_url TEXT NOT NULL,
+    price TEXT,
+    model_ids_json TEXT NOT NULL,
+    product_tokens_json TEXT NOT NULL,
+    source TEXT NOT NULL,
+    native_id TEXT NOT NULL,
+    delivered_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delivered_fingerprints_user_time
+    ON delivered_fingerprints(user_id, delivered_at);
 CREATE TABLE IF NOT EXISTS seen_ids (
     source TEXT NOT NULL,
     native_id TEXT NOT NULL,
@@ -442,9 +455,13 @@ class SQLiteStateStore:
         retry_ttl_seconds: int = 3_600,
         gemini_ledger_retention_days: int = 35,
         media_dir: str | Path | None = None,
+        delivery_dedup_seconds: int = 86_400,
         clock: Callable[[], float] = time.time,
     ) -> None:
+        if delivery_dedup_seconds < 0:
+            raise StoreError("delivery dedup window must be nonnegative")
         self.path = Path(path)
+        self.delivery_dedup_seconds = delivery_dedup_seconds
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_days = retention_days
         self.retention_cap = retention_cap
@@ -1143,6 +1160,110 @@ class SQLiteStateStore:
             except sqlite3.Error as exc:
                 raise StoreError(f"cannot record near duplicate: {exc}") from exc
 
+    @staticmethod
+    def _duplicate_reason(
+        rows: Sequence[sqlite3.Row],
+        *,
+        canonical_url: str,
+        price: str | None,
+        model_ids: set[str],
+        product_tokens: set[str],
+        strong_model: bool,
+    ) -> str | None:
+        """Match a fingerprint against retained rows; a lower price is never a duplicate."""
+        exact_url_rows = [
+            row
+            for row in rows
+            if canonical_url and canonical_url == str(row["canonical_url"])
+        ]
+        if exact_url_rows:
+            previous_prices = [
+                Decimal(str(row["price"]))
+                for row in exact_url_rows
+                if row["price"] is not None
+            ]
+            if price is None or (
+                previous_prices and Decimal(price) >= min(previous_prices)
+            ):
+                return "near_duplicate:url"
+        if price is None or not strong_model or not model_ids:
+            return None
+        for row in rows:
+            previous_price = row["price"]
+            if previous_price is None:
+                continue
+            if set(json.loads(str(row["model_ids_json"]))) != model_ids:
+                continue
+            previous_tokens = set(json.loads(str(row["product_tokens_json"])))
+            denominator = max(len(product_tokens), len(previous_tokens))
+            overlap = (
+                len(product_tokens & previous_tokens) / denominator
+                if denominator
+                else 0.0
+            )
+            if overlap >= 0.8 and Decimal(price) >= Decimal(str(previous_price)):
+                return "near_duplicate:product_price"
+        return None
+
+    def recently_delivered(self, user_id: str, promotion: Promotion) -> str | None:
+        """Return why this user was already sent the same deal at this price or lower."""
+        if self.delivery_dedup_seconds <= 0:
+            return None
+        canonical_url, price, model_ids, product_tokens, strong_model = (
+            self._near_duplicate_material(promotion)
+        )
+        cutoff = self.clock() - self.delivery_dedup_seconds
+        with self._lock:
+            try:
+                rows = self._connection.execute(
+                    "SELECT canonical_url,price,model_ids_json,product_tokens_json "
+                    "FROM delivered_fingerprints WHERE user_id=? AND delivered_at>?",
+                    (str(user_id), cutoff),
+                ).fetchall()
+            except sqlite3.Error as exc:
+                raise StoreError(f"cannot check delivery history: {exc}") from exc
+        reason = self._duplicate_reason(
+            rows,
+            canonical_url=canonical_url,
+            price=price,
+            model_ids=model_ids,
+            product_tokens=product_tokens,
+            strong_model=strong_model,
+        )
+        return None if reason is None else reason.replace("near_duplicate:", "delivered:")
+
+    def _record_delivered_fingerprint_locked(
+        self,
+        connection: sqlite3.Connection,
+        user_id: str,
+        promotion: Promotion,
+        now: float,
+    ) -> None:
+        if self.delivery_dedup_seconds <= 0:
+            return
+        canonical_url, price, model_ids, product_tokens, _ = (
+            self._near_duplicate_material(promotion)
+        )
+        connection.execute(
+            "DELETE FROM delivered_fingerprints WHERE user_id=? AND delivered_at<=?",
+            (str(user_id), now - self.delivery_dedup_seconds),
+        )
+        connection.execute(
+            "INSERT INTO delivered_fingerprints("
+            "user_id,canonical_url,price,model_ids_json,product_tokens_json,"
+            "source,native_id,delivered_at) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                str(user_id),
+                canonical_url,
+                price,
+                json.dumps(sorted(model_ids), separators=(",", ":")),
+                json.dumps(sorted(product_tokens), separators=(",", ":")),
+                promotion.source,
+                promotion.id,
+                now,
+            ),
+        )
+
     def check_near_duplicate(
         self,
         user_id: str,
@@ -1172,54 +1293,14 @@ class SQLiteStateStore:
                     "WHERE user_id=? AND seen_at>?",
                     (str(user_id), cutoff),
                 ).fetchall()
-                exact_url_rows = [
-                    row
-                    for row in rows
-                    if canonical_url
-                    and canonical_url == str(row["canonical_url"])
-                ]
-                reason: str | None = None
-                if exact_url_rows:
-                    previous_prices = [
-                        Decimal(str(row["price"]))
-                        for row in exact_url_rows
-                        if row["price"] is not None
-                    ]
-                    if price is None or (
-                        previous_prices
-                        and Decimal(price) >= min(previous_prices)
-                    ):
-                        reason = "near_duplicate:url"
-                for row in rows:
-                    if reason is not None:
-                        break
-                    previous_price = (
-                        str(row["price"]) if row["price"] is not None else None
-                    )
-                    if (
-                        price is None
-                        or previous_price is None
-                        or not strong_model
-                    ):
-                        continue
-                    previous_models = set(json.loads(str(row["model_ids_json"])))
-                    if not model_ids or model_ids != previous_models:
-                        continue
-                    previous_tokens = set(
-                        json.loads(str(row["product_tokens_json"]))
-                    )
-                    denominator = max(len(product_tokens), len(previous_tokens))
-                    overlap = (
-                        len(product_tokens & previous_tokens) / denominator
-                        if denominator
-                        else 0.0
-                    )
-                    if (
-                        overlap >= 0.8
-                        and Decimal(price) >= Decimal(previous_price)
-                    ):
-                        reason = "near_duplicate:product_price"
-                        break
+                reason = self._duplicate_reason(
+                    rows,
+                    canonical_url=canonical_url,
+                    price=price,
+                    model_ids=model_ids,
+                    product_tokens=product_tokens,
+                    strong_model=strong_model,
+                )
                 if reason is not None:
                     connection.execute(
                         "INSERT INTO near_duplicate_suppressions("
@@ -1974,6 +2055,9 @@ class SQLiteStateStore:
                         now,
                         now,
                     ),
+                )
+                self._record_delivered_fingerprint_locked(
+                    connection, str(user_id), promotion, now
                 )
                 connection.execute("COMMIT")
                 return True
@@ -2730,6 +2814,13 @@ class SQLiteStateStore:
                     (gemini_cutoff,),
                 )
                 removed["gemini_request_ledger"] = max(0, cursor.rowcount)
+                cursor = connection.execute(
+                    "DELETE FROM delivered_fingerprints WHERE id IN "
+                    "(SELECT id FROM delivered_fingerprints WHERE delivered_at<? "
+                    "ORDER BY delivered_at LIMIT 500)",
+                    (self.clock() - self.delivery_dedup_seconds,),
+                )
+                removed["delivered_fingerprints"] = max(0, cursor.rowcount)
                 for table, column in (
                     ("seen_ids", "seen_at"),
                     ("seen_content", "seen_at"),
