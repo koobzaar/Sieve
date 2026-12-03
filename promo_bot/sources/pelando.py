@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -18,11 +18,19 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from ..models import MediaReference, Promotion, utc_now
+from .. import USER_AGENT
+from ..config import ConfigurationError, integer_setting, number_setting
+from ..models import (
+    REOBSERVATION_KEY,
+    TEMPERATURE_REOBSERVATION,
+    TEMPERATURE_UPDATE,
+    MediaReference,
+    Promotion,
+    utc_now,
+)
 from ..normalization import canonicalize_url, parse_price
-from ..protocols import PromotionEmitter
+from ..protocols import HealthReporter, PromotionEmitter, SourceSchemaError
 
-HealthReporter = Callable[[str, Exception | None], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +50,8 @@ def _best_srcset_candidate(srcset: str) -> str | None:
     return max(candidates, key=lambda pair: int(pair[1]))[0]
 
 
-class PelandoSchemaError(ValueError):
-    pass
+class PelandoSchemaError(SourceSchemaError):
+    """Pelando's feed or deal page changed shape."""
 
 
 class PelandoDetailSchemaError(ValueError):
@@ -63,7 +71,6 @@ class _DetailCacheEntry:
 
 
 UPDATE_MARGIN_SECONDS = 600.0
-TEMPERATURE_UPDATE = "temperature_update"
 
 
 @dataclass(slots=True)
@@ -651,7 +658,7 @@ def _parse_rendered_collection(
                 timestamp=utc_now(),
                 metadata={"position": index + 1, "currency": "BRL"},
                 media=(
-                    MediaReference(kind="pelando", source=source_name, url=image_url)
+                    MediaReference(kind="url", source=source_name, url=image_url)
                     if image_url
                     else None
                 ),
@@ -769,7 +776,7 @@ def parse_feed_schema(html: str, *, source_name: str = "pelando") -> list[Promot
                 timestamp=timestamp,
                 metadata={"position": raw_entry.get("position"), "currency": offers.get("priceCurrency")},
                 media=(
-                    MediaReference(kind="pelando", source=source_name, url=_image_url(product))
+                    MediaReference(kind="url", source=source_name, url=_image_url(product))
                     if _image_url(product)
                     else None
                 ),
@@ -793,7 +800,7 @@ class PelandoSource:
         url: str = "https://www.pelando.com.br/recentes",
         interval_seconds: float = 120,
         timeout_seconds: float = 20,
-        user_agent: str = "sieve/1.1.0-beta.2 (+private-use)",
+        user_agent: str = f"{USER_AGENT} (+private-use)",
         health_reporter: HealthReporter | None = None,
         detail_concurrency: int = 4,
         detail_cache_size: int = 500,
@@ -1049,7 +1056,7 @@ class PelandoSource:
                         promotion,
                         metadata={
                             **promotion.metadata,
-                            "reobservation": "temperature",
+                            REOBSERVATION_KEY: TEMPERATURE_REOBSERVATION,
                         },
                     )
                 )
@@ -1067,7 +1074,7 @@ class PelandoSource:
                         promotion,
                         metadata={
                             **promotion.metadata,
-                            "reobservation": TEMPERATURE_UPDATE,
+                            REOBSERVATION_KEY: TEMPERATURE_UPDATE,
                         },
                     )
                 )
@@ -1109,7 +1116,7 @@ class PelandoSource:
                 updates = [
                     item
                     for item in selected
-                    if item.metadata.get("reobservation") == TEMPERATURE_UPDATE
+                    if item.metadata.get(REOBSERVATION_KEY) == TEMPERATURE_UPDATE
                 ]
                 fresh = [item for item in selected if all(item is not u for u in updates)]
                 # Temperature updates only need the feed value, never a detail fetch.
@@ -1137,6 +1144,29 @@ class PelandoSource:
         pass
 
 
+def validate_settings(name: str, settings: dict[str, Any]) -> None:
+    """Static checks for this source's YAML settings (called by ``load_config``)."""
+    for key in ("interval_seconds", "timeout_seconds", "detail_failure_ttl_seconds"):
+        if key in settings and number_setting(settings[key], f"source {name}.{key}") <= 0:
+            raise ConfigurationError(f"source {name}.{key} must be positive")
+    settle = number_setting(settings.get("settle_seconds", 0), f"source {name}.settle_seconds")
+    if settle < 0:
+        raise ConfigurationError(f"source {name}.settle_seconds must be nonnegative")
+    ttl = settings.get("watch_ttl_seconds", 21_600)
+    if number_setting(ttl, f"source {name}.watch_ttl_seconds") <= settle:
+        raise ConfigurationError(f"source {name}.watch_ttl_seconds must exceed settle_seconds")
+    cooling = number_setting(
+        settings.get("cooling_window_seconds", 0), f"source {name}.cooling_window_seconds"
+    )
+    if not 0 <= cooling <= 3_600:
+        raise ConfigurationError(
+            f"source {name}.cooling_window_seconds must be between 0 and 3600"
+        )
+    for key in ("detail_concurrency", "detail_cache_size", "watch_limit"):
+        if key in settings and integer_setting(settings[key], f"source {name}.{key}") <= 0:
+            raise ConfigurationError(f"source {name}.{key} must be positive")
+
+
 def create_pelando_source(
     settings: dict[str, Any],
     *,
@@ -1152,7 +1182,7 @@ def create_pelando_source(
         interval_seconds=float(settings.get("interval_seconds", 120)),
         timeout_seconds=float(settings.get("timeout_seconds", 20)),
         user_agent=str(
-            settings.get("user_agent", "sieve/1.1.0-beta.2 (+private-use)")
+            settings.get("user_agent", f"{USER_AGENT} (+private-use)")
         ),
         health_reporter=health_reporter,
         detail_concurrency=int(settings.get("detail_concurrency", 4)),

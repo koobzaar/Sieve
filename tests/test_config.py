@@ -389,3 +389,62 @@ def test_tracked_config_reads_research_budget_and_dedup_from_environment(monkeyp
 
     monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_ENABLED", "false")
     assert load_config(path).gemini["research_enabled"] is False
+
+
+def test_third_party_source_hooks_validate_their_own_settings(tmp_path, monkeypatch):
+    (tmp_path / "custom_deals.py").write_text(
+        "from promo_bot.config import ConfigurationError, env_secret\n"
+        "def validate_settings(name, settings):\n"
+        "    if 'feed_url' not in settings:\n"
+        "        raise ConfigurationError(f'source {name}.feed_url is required')\n"
+        "def validate_runtime(name, settings):\n"
+        "    env_secret(settings['token_env'])\n"
+        "def create_source(settings, *, name):\n"
+        "    raise NotImplementedError\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    data = base_config()
+    data["evaluator"]["factory"] = "promo_bot.evaluator:create_gemini_evaluator"
+    data["sink"]["factory"] = "promo_bot.sink:create_telegram_sink"
+    data["sources"] = [
+        {
+            "name": "deals",
+            "factory": "custom_deals:create_source",
+            "enabled": True,
+            "settings": {"token_env": "CUSTOM_DEALS_TOKEN"},
+        }
+    ]
+    path = tmp_path / "config.yaml"
+    write_yaml(path, data)
+    with pytest.raises(ConfigurationError, match="deals.feed_url is required"):
+        load_config(path)
+    data["sources"][0]["settings"]["feed_url"] = "https://deals.test/feed"
+    write_yaml(path, data)
+    config = load_config(path)
+    monkeypatch.delenv("CUSTOM_DEALS_TOKEN", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "dummy")
+    with pytest.raises(ConfigurationError, match="CUSTOM_DEALS_TOKEN"):
+        validate_runtime_config(config)
+    monkeypatch.setenv("CUSTOM_DEALS_TOKEN", "dummy")
+    validate_runtime_config(config)
+
+
+def test_telegram_source_runtime_check_requires_a_numeric_api_id(tmp_path, monkeypatch):
+    data = base_config()
+    data["sources"][0].update(
+        factory="promo_bot.sources.telegram:create_telegram_source", enabled=True
+    )
+    data["evaluator"]["factory"] = "promo_bot.evaluator:create_gemini_evaluator"
+    data["sink"]["factory"] = "promo_bot.sink:create_telegram_sink"
+    path = tmp_path / "config.yaml"
+    write_yaml(path, data)
+    for key in ("GEMINI_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_API_HASH"):
+        monkeypatch.setenv(key, "dummy")
+    monkeypatch.setenv("TELEGRAM_API_ID", "not-a-number")
+    with pytest.raises(ConfigurationError, match="TELEGRAM_API_ID") as error:
+        validate_runtime_config(load_config(path))
+    assert "not-a-number" not in str(error.value)
+    monkeypatch.setenv("TELEGRAM_API_ID", "12345")
+    validate_runtime_config(load_config(path))

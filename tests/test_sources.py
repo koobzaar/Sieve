@@ -188,7 +188,7 @@ def test_current_feed_extracts_image_and_store_from_rendered_card() -> None:
     assert len(promotions) == 1
     assert str(promotions[0].price) == "2645"
     assert promotions[0].media is not None
-    assert promotions[0].media.kind == "pelando"
+    assert promotions[0].media.kind == "url"
     assert promotions[0].media.url == "https://media.pelando.com.br/deal-image.jpg"
     assert promotions[0].text == "Vendido por Magalu"
 
@@ -977,5 +977,5 @@ def test_pelando_supported_image_schema_becomes_a_deferred_url_reference() -> No
     entry["item"]["image"] = {"contentUrl": "https://img.test/deal.webp"}
     promotion = parse_feed_schema(_feed_schema({"itemListElement": [entry]}))[0]
     assert promotion.media is not None
-    assert promotion.media.kind == "pelando"
+    assert promotion.media.kind == "url"
     assert promotion.media.url == "https://img.test/deal.webp"

@@ -11,10 +11,29 @@ from .preferences import (
 )
 
 PromotionEmitter = Callable[[Promotion], Awaitable[None]]
+# Called by a source after each poll with None on success or the failure.
+HealthReporter = Callable[[str, Exception | None], Awaitable[None]]
+
+
+class SourceSchemaError(ValueError):
+    """The source's content no longer has the expected format (site changes).
+
+    The runtime records these failures in logs and health without Telegram
+    alerts, since they need a code update rather than an operator action.
+    """
 
 
 @runtime_checkable
 class PromotionSource(Protocol):
+    """A promotion source plugged in through a ``module:factory`` path in YAML.
+
+    The factory receives ``settings`` plus keyword arguments it declares (``name``,
+    ``http_client``, ``health_reporter``, ``state_store``, ``exceptional_temperature``).
+    The module may also define ``validate_settings(name, settings)`` for static
+    checks and ``validate_runtime(name, settings)`` for environment checks; both
+    raise ``ConfigurationError``.
+    """
+
     name: str
 
     async def run(self, emit: PromotionEmitter, stop: Any) -> None: ...

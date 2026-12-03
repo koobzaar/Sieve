@@ -26,6 +26,14 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- Sources are fully pluggable: each source module validates its own settings
+  (`validate_settings`/`validate_runtime` hooks) and the core no longer refers to Telegram or
+  Pelando. Format changes raise the generic `SourceSchemaError`. The exceptional rule applies to
+  any source that reports a community temperature, with reason code `community_temperature:`
+  (queued deliveries with the old `pelando_temperature:` code still display correctly).
+- Documentation moved into `docs/` (English) and `docs/pt-BR/`, with a new "Adding a source" guide;
+  the READMEs now hold only the overview, quick start and an index.
+- The HTTP User-Agent comes from the package version instead of six hard-coded copies.
 - Cards never copy the raw post text. Gemini presentation (`gemini.presentation_enabled`,
   `SIEVE_GEMINI_PRESENTATION_ENABLED`) is now on by default and turns the post into verified facts
   (prices, coupons, seller); without it the card shows title, price, extracted coupon codes and
@@ -43,6 +51,10 @@ All notable changes to Sieve are documented here.
   defaults to 320.
 - Pelando no longer re-emits every visible deal on each poll, and native replays are rejected
   before loading any per-user preference snapshot, so replays no longer fill the decision history.
+
+### Removed
+
+- Unused `sink.format_promotion` helper and the leftover reason-stage constants in presentation.
 
 ## 1.1.0-beta.2 - 2026-07-28
 

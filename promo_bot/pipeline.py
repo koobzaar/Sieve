@@ -13,7 +13,15 @@ from .evaluator import (
 )
 from .exceptional import detect_exceptional
 from .filters import fixed_filter, hard_rules_filter
-from .models import Decision, Evaluation, PipelineResult, Promotion
+from .models import (
+    REOBSERVATION_KEY,
+    TEMPERATURE_REOBSERVATION,
+    TEMPERATURE_UPDATE,
+    Decision,
+    Evaluation,
+    PipelineResult,
+    Promotion,
+)
 from .normalization import (
     canonical_match_tokens,
     matches_alternative,
@@ -49,12 +57,6 @@ ACCESSORY_HEAD_TERMS = {
     "replacement",
     "suporte",
 }
-
-
-REOBSERVATION_KEY = "reobservation"
-TEMPERATURE_REOBSERVATION = "temperature"
-# A source reports the new temperature of a deal it emitted moments ago.
-TEMPERATURE_UPDATE = "temperature_update"
 
 
 def is_temperature_update(promotion: Promotion) -> bool:

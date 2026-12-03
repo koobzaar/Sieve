@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import USER_AGENT
 from .gemini import GeminiError, GeminiStructuredClient, pacific_quota_window
 from .models import (
     DeliveryJob,
@@ -52,13 +53,10 @@ VERIFICATION_SCHEMA_VERSION = "promotion-verification-v2"
 VERIFICATION_PROMPT_VERSION = "promotion-verification-prompt-v2"
 LOCALIZATION_SCHEMA_VERSION = "promotion-localization-v2"
 LOCALIZATION_PROMPT_VERSION = "promotion-localization-prompt-v2"
-REASON_SCHEMA_VERSION = "promotion-reason-v1"
-REASON_PROMPT_VERSION = "promotion-reason-prompt-v1"
 VERSION_DEFAULTS = {
     "extraction": {"schema": EXTRACTION_SCHEMA_VERSION, "prompt": EXTRACTION_PROMPT_VERSION},
     "verification": {"schema": VERIFICATION_SCHEMA_VERSION, "prompt": VERIFICATION_PROMPT_VERSION},
     "localization": {"schema": LOCALIZATION_SCHEMA_VERSION, "prompt": LOCALIZATION_PROMPT_VERSION},
-    "reason": {"schema": REASON_SCHEMA_VERSION, "prompt": REASON_PROMPT_VERSION},
     "research": {"schema": RESEARCH_SCHEMA_VERSION, "prompt": RESEARCH_PROMPT_VERSION},
 }
 
@@ -655,7 +653,7 @@ class MediaResolver:
             timeout=httpx.Timeout(timeout_seconds, connect=min(10, timeout_seconds)),
             follow_redirects=True,
             max_redirects=3,
-            headers={"User-Agent": "sieve/1.1.0-beta.2"},
+            headers={"User-Agent": USER_AGENT},
         )
 
     def set_telegram_sources(self, sources: dict[str, Any]) -> None:
@@ -753,6 +751,7 @@ class MediaResolver:
             temporary.unlink(missing_ok=True)
 
     async def resolve(self, reference: MediaReference) -> ResolvedMedia:
+        # "pelando" is the media kind queued deliveries used before 1.1.0-beta.3.
         if reference.kind in {"url", "pelando"}:
             return await self._http(reference)
         if reference.kind == "telegram":
@@ -941,8 +940,13 @@ def display_reason(reason: str, language: str) -> str:
     portuguese = language == "pt-BR"
     if reason == "above_threshold_with_deterministic_gates":
         return "Combina com seus interesses configurados." if portuguese else "Matches your configured interests."
-    if reason.startswith("pelando_temperature:"):
-        return "Oferta popular no Pelando." if portuguese else "Popular offer on Pelando."
+    # "pelando_temperature:" is the code queued deliveries used before 1.1.0-beta.3.
+    if reason.startswith(("community_temperature:", "pelando_temperature:")):
+        return (
+            "Oferta muito votada pela comunidade."
+            if portuguese
+            else "Highly voted by the deal community."
+        )
     if reason.startswith(("explicit_phrase:", "stated_discount:")):
         return "Oferta excepcional identificada." if portuguese else "Exceptional offer identified."
     safe = " ".join(_without_controls(reason).split())[:700]
@@ -1007,7 +1011,6 @@ class PromotionPresenter:
             "extraction": {"max_input_chars": 12_000, "max_output_tokens": 900, **stages.get("extraction", {})},
             "verification": {"max_input_chars": 20_000, "max_output_tokens": 700, **stages.get("verification", {})},
             "localization": {"max_input_chars": 8_000, "max_output_tokens": 500, **stages.get("localization", {})},
-            "reason": {"max_input_chars": 1_000, "max_output_tokens": 120, **stages.get("reason", {})},
             "research": {"max_input_chars": 4_000, "max_output_tokens": 1_024, **stages.get("research", {})},
         }
         self.thinking_level = str(self.settings.get("thinking_level", "minimal"))

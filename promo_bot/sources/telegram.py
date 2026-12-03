@@ -8,11 +8,10 @@ from datetime import timezone
 from pathlib import Path
 from typing import Any
 
-from ..config import env_secret
+from ..config import ConfigurationError, env_secret, positive_integer_env
 from ..models import MediaReference, Promotion, utc_now
 from ..normalization import parse_stated_price
-from ..protocols import PromotionEmitter
-from .pelando import HealthReporter
+from ..protocols import HealthReporter, PromotionEmitter
 
 URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 logger = logging.getLogger(__name__)
@@ -230,6 +229,22 @@ class TelegramSource:
     async def close(self) -> None:
         if self.client is not None:
             await self.client.disconnect()
+
+
+def validate_settings(name: str, settings: dict[str, Any]) -> None:
+    """Static checks for this source's YAML settings (called by ``load_config``)."""
+    chat_ids = settings.get("chat_ids", [])
+    if not isinstance(chat_ids, list) or any(
+        isinstance(value, bool) or not isinstance(value, int) or value == 0
+        for value in chat_ids
+    ):
+        raise ConfigurationError(f"source {name}.chat_ids must be a list of nonzero integers")
+
+
+def validate_runtime(name: str, settings: dict[str, Any]) -> None:
+    """Check the Telethon API credentials exist, without printing them."""
+    positive_integer_env(str(settings.get("api_id_env", "TELEGRAM_API_ID")))
+    env_secret(str(settings.get("api_hash_env", "TELEGRAM_API_HASH")))
 
 
 def create_telegram_source(

@@ -122,8 +122,12 @@ def test_discount_is_only_recognized_when_explicit_and_over_50_is_exceptional() 
 
 def test_temperature_and_explicit_phrase_bypass() -> None:
     hot = promotion("Produto", source="pelando", temperature=300)
-    assert detect_exceptional(hot).reason == "pelando_temperature:300"
+    assert detect_exceptional(hot).reason == "community_temperature:300"
     assert detect_exceptional(promotion("ERRO DE PREÇO em notebook")).exceptional
-    assert not detect_exceptional(
-        promotion("Produto", source="telegram", temperature=999)
-    ).exceptional
+    assert not detect_exceptional(promotion("Produto", temperature=299)).exceptional
+    assert not detect_exceptional(promotion("Produto", source="telegram")).exceptional
+
+
+def test_temperature_rule_does_not_depend_on_source_name() -> None:
+    hot = promotion("Produto", source="another_community", temperature=450)
+    assert detect_exceptional(hot).reason == "community_temperature:450"
