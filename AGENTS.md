@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-`promo_bot/` contains the application: `pipeline.py` coordinates filtering and delivery, `sources/` holds Telegram and Pelando ingestion, and `locales/` contains English and Brazilian Portuguese text. Configuration lives in `config/config.yaml`; deployment files are `Dockerfile` and `compose*.yaml`. Tests mirror application features under `tests/`, with saved HTML in `tests/fixtures/` and Docker system tests in `tests/system/`. `fixtures/` holds a sample labeled replay file, while `assets/` contains README media.
+`promo_bot/` contains the application: `pipeline.py` coordinates filtering and delivery, `sources/` holds Telegram and Pelando ingestion, and `locales/` contains English and Brazilian Portuguese text. Configuration lives in `config/config.yaml`; deployment files are `Dockerfile` and `compose*.yaml`. Tests mirror application features under `tests/`, with saved HTML in `tests/fixtures/` and Docker system tests in `tests/system/`. `fixtures/` holds a sample labeled replay file, while `assets/` contains README media. User documentation lives in `docs/` (English) and `docs/pt-BR/` (Brazilian Portuguese); the READMEs keep only the overview, quick start and an index of those guides.
 
 ## Build, Test, and Development Commands
 
@@ -17,11 +17,11 @@ For local execution without Docker, use `sieve --config config/config.yaml run` 
 
 ## Coding Style & Naming Conventions
 
-Follow the existing Python style: four-space indentation, `snake_case` modules/functions, `PascalCase` classes, and type annotations where neighboring code uses them. Keep source adapters in `promo_bot/sources/` and user-facing strings in both locale YAML files. Follow `.editorconfig` and `.gitattributes`: UTF-8, LF endings and spaces; YAML uses two-space indentation. Ruff's `E9` and `F` checks are required; avoid unrelated formatting rewrites.
+Follow the existing Python style: four-space indentation, `snake_case` modules/functions, `PascalCase` classes, and type annotations where neighboring code uses them. Keep source adapters in `promo_bot/sources/` and user-facing strings in both locale YAML files. Sources are plugins: each validates its own settings through optional module-level `validate_settings(name, settings)` and `validate_runtime(name, settings)` hooks, raises `SourceSchemaError` for format changes, and reports community votes through `Promotion.temperature`. Core modules must not branch on or import a specific source. Follow `.editorconfig` and `.gitattributes`: UTF-8, LF endings and spaces; YAML uses two-space indentation. Ruff's `E9` and `F` checks are required; avoid unrelated formatting rewrites.
 
 ## Testing Guidelines
 
-Use pytest and pytest-asyncio. Name files `test_<feature>.py` and tests `test_<behavior>`. Add deterministic fixtures or mocked transports for new behavior; regular tests should not require live services. Mark long tests `soak`, live Gemini tests `contract`, and Docker black-box tests `system`. Run opt-in gates with the environment flags documented in `README.md` (`SIEVE_RUN_GEMINI_CONTRACT` and `SIEVE_RUN_SYSTEM`). No coverage threshold is configured.
+Use pytest and pytest-asyncio. Name files `test_<feature>.py` and tests `test_<behavior>`. Add deterministic fixtures or mocked transports for new behavior; regular tests should not require live services. Mark long tests `soak`, live Gemini tests `contract`, and Docker black-box tests `system`. Run opt-in gates with the environment flags documented in `docs/development.md` (`SIEVE_RUN_GEMINI_CONTRACT` and `SIEVE_RUN_SYSTEM`). No coverage threshold is configured.
 
 ## Commit & Pull Request Guidelines
 
@@ -39,7 +39,7 @@ Copy `.env.example` to `.env` for local secrets. Never commit `.env`, Telegram s
 - Run containers as non-root with a read-only root filesystem. All persistent writes belong under `/state`; temporary files belong under `/tmp`. Keep the stock config inside the image and mount local configuration read-only. Do not bake local configs, credentials, sessions or databases into the image.
 - Keep production and emulator Compose runtime restrictions consistent. Docker's stop grace period must exceed `runtime.shutdown_timeout_seconds`; the in-app memory limit must stay below the container limit. Include portable runtime dependencies such as `tzdata` explicitly.
 - Keep runtime dependencies in `pyproject.toml` and commit the generated `requirements.lock`. Regenerate with `uv pip compile pyproject.toml --python-version 3.12 --universal --generate-hashes --no-annotate --no-header --output-file requirements.lock` when dependencies change. Docker installs this lock with hash verification before copying source; validate dependency updates with the Docker gate.
-- Update both `README.md` and `README.pt-BR.md` when setup, configuration or debug commands change. Validate Compose with `docker compose config --quiet` so credentials are not printed.
+- Update the English and Brazilian Portuguese documentation together (`README.md`/`README.pt-BR.md` for quick start, `docs/` and `docs/pt-BR/` for everything else) when setup, configuration or debug commands change. Keep the READMEs short; detailed material belongs in `docs/`. Validate Compose with `docker compose config --quiet` so credentials are not printed.
 - Deployment helpers must derive the repository directory and Docker context or accept explicit environment overrides; do not hardcode machine-specific paths/contexts. Validate startup settings before recreating services and do not prune unrelated Docker resources.
 
 ## Performance, Lifecycle and Verification
