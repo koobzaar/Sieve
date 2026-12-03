@@ -198,7 +198,9 @@ def test_tracked_config_is_complete_safe_and_valid() -> None:
     assert raw["gemini"]["api_key_env"] == "GEMINI_API_KEY"
     assert raw["gemini"]["thinking_level"] == "minimal"
     assert raw["gemini"]["presentation_enabled"] is False
-    assert raw["gemini"]["daily_cap"] == 400
+    assert example.gemini["daily_cap"] == 400
+    assert example.gemini["research_cap"] == 25
+    assert example.delivery_dedup_seconds == 86_400
     assert all(
         raw["gemini"]["stages"][stage]["schema_version"]
         and raw["gemini"]["stages"][stage]["prompt_version"]
@@ -364,3 +366,25 @@ def test_invalid_pelando_watch_settings_are_rejected(tmp_path, settings, message
     write_yaml(path, data)
     with pytest.raises(ConfigurationError, match=message):
         load_config(path)
+
+
+def test_tracked_config_reads_research_budget_and_dedup_from_environment(monkeypatch):
+    path = Path("config/config.yaml")
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_ENABLED", "true")
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_CAP", "40")
+    monkeypatch.setenv("SIEVE_GEMINI_DAILY_CAP", "420")
+    monkeypatch.setenv("SIEVE_DELIVERY_DEDUP_SECONDS", "3600")
+
+    config = load_config(path)
+
+    assert config.gemini["research_enabled"] is True
+    assert config.gemini["research_cap"] == 40
+    assert config.gemini["daily_cap"] == 420
+    assert config.delivery_dedup_seconds == 3600
+
+    monkeypatch.setenv("SIEVE_GEMINI_DAILY_CAP", "400")
+    with pytest.raises(ConfigurationError, match="research_cap"):
+        load_config(path)
+
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_ENABLED", "false")
+    assert load_config(path).gemini["research_enabled"] is False

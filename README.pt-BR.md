@@ -103,7 +103,7 @@ A ordem é intencional:
 1. verificações fixas de spam e exclusões explícitas;
 2. regras prioritárias `allow`/`deny`;
 3. deduplicação persistente, incluindo o histórico de entregas por usuário (24 horas por padrão em
-   `state.delivery_dedup_seconds`; `0` desativa): reposts não são anunciados de novo nem enviados ao
+   `state.delivery_dedup_seconds`, ou `SIEVE_DELIVERY_DEDUP_SECONDS`; `0` desativa): reposts não são anunciados de novo nem enviados ao
    Gemini, a menos que estejam mais baratos;
 4. restrições determinísticas de preço e atributos;
 5. tratamento de ofertas excepcionais;
@@ -138,8 +138,9 @@ uma mensagem **Vale a pena?**: veredito, resumo da qualidade, comparação do pr
 preços recentes, faixa de preço recente, prós, contras e as fontes usadas. O Gemini pesquisa com a
 ferramenta Google Search, e o relatório só aparece quando a resposta se apoia em pelo menos uma
 fonte; caso contrário, o cartão é enviado sem ele. A pesquisa só roda depois da aceitação, fica em
-cache por produto e preço para todos os usuários e é limitada a `gemini.research_cap` pedidos por
-dia do Pacífico (25 por padrão, contados dentro de `daily_cap`).
+cache por produto e preço para todos os usuários e é limitada a `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) pedidos por
+dia do Pacífico (25 por padrão, contados dentro de `daily_cap`, definido em
+`SIEVE_GEMINI_DAILY_CAP`). Use `SIEVE_GEMINI_RESEARCH_ENABLED=false` para desligar a pesquisa.
 
 A busca no Google exige uma chave **paga** da API do Gemini; ela não existe no plano gratuito. Nos
 modelos Gemini 3 em diante, o Google cobra cada consulta de busca feita pelo modelo: 5.000 por mês
@@ -333,7 +334,8 @@ opcional e também exige `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` e o login abaixo
 As opções comuns ficam em `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
 `SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
-`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED` e `SIEVE_LOG_LEVEL`.
+`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`, `SIEVE_GEMINI_RESEARCH_CAP`,
+`SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` e `SIEVE_LOG_LEVEL`.
 Limites avançados, aliases/regras iniciais e os `chat_ids` opcionais ficam em `config/config.yaml`.
 Sem variáveis de ambiente, o YAML mantém fontes e preferências desativadas. Nunca faça commit
 de tokens, chaves, estado SQLite ou arquivos de sessão do Telegram.

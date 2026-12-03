@@ -16,7 +16,7 @@ state:
   retry_limit: 100
   retry_ttl_seconds: 3600
   # Do not re-announce a deal to the same user within this window unless it got cheaper.
-  delivery_dedup_seconds: 86400
+  delivery_dedup_seconds: ${SIEVE_DELIVERY_DEDUP_SECONDS:-86400}
 
 pipeline:
   gemini_evaluation_enabled: ${SIEVE_GEMINI_EVALUATION_ENABLED:-true}
@@ -53,8 +53,8 @@ gemini:
   # Google Search grounding is not available on the free tier.
   research_enabled: ${SIEVE_GEMINI_RESEARCH_ENABLED:-false}
   # Daily research requests; must fit in daily_cap minus evaluation and preference caps.
-  research_cap: 25
-  daily_cap: 400
+  research_cap: ${SIEVE_GEMINI_RESEARCH_CAP:-25}
+  daily_cap: ${SIEVE_GEMINI_DAILY_CAP:-400}
   evaluation_cap: 350
   preference_cap: 25
   rpm_cap: 5
