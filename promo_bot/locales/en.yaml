@@ -109,6 +109,7 @@
 "promotion.untitled": "Untitled promotion"
 "promotion.source": "Source"
 "promotion.temperature": "Temperature"
+"promotion.cooling": "Cooling: this deal has lost votes since it was sent."
 "promotion.reason": "Why it matched"
 "promotion.search_suggestions": "Google searches"
 "promotion.sources": "Sources"

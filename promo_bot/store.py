@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .models import DeliveryJob, PipelineResult, Promotion, RetryJob
 from .normalization import MATCH_NORMALIZATION_VERSION, canonical_match_tokens
@@ -150,6 +150,22 @@ CREATE TABLE IF NOT EXISTS delivered_fingerprints (
 );
 CREATE INDEX IF NOT EXISTS idx_delivered_fingerprints_user_time
     ON delivered_fingerprints(user_id, delivered_at);
+CREATE TABLE IF NOT EXISTS sent_cards (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    chat_id INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    native_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    message_ids_json TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('photo','text')),
+    card_json TEXT NOT NULL,
+    delivered_temperature INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'normal' CHECK(state IN ('normal','cooling','deleted')),
+    sent_at REAL NOT NULL,
+    PRIMARY KEY(user_id, source, native_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sent_cards_deal
+    ON sent_cards(source, native_id, sent_at);
 CREATE TABLE IF NOT EXISTS seen_ids (
     source TEXT NOT NULL,
     native_id TEXT NOT NULL,
@@ -1204,6 +1220,89 @@ class SQLiteStateStore:
             if overlap >= 0.8 and Decimal(price) >= Decimal(str(previous_price)):
                 return "near_duplicate:product_price"
         return None
+
+    def record_sent_card(
+        self,
+        *,
+        user_id: str,
+        chat_id: int,
+        promotion: Promotion,
+        language: str,
+        message_ids: Sequence[int],
+        kind: str,
+        card: dict[str, Any],
+    ) -> None:
+        """Remember a delivered card whose deal has a temperature, for cooling checks."""
+        if promotion.temperature is None or not message_ids:
+            return
+        with self._lock:
+            connection = self._begin()
+            try:
+                connection.execute(
+                    "INSERT OR REPLACE INTO sent_cards(user_id,chat_id,source,native_id,"
+                    "language,message_ids_json,kind,card_json,delivered_temperature,state,"
+                    "sent_at) VALUES(?,?,?,?,?,?,?,?,?,'normal',?)",
+                    (
+                        str(user_id),
+                        int(chat_id),
+                        promotion.source,
+                        promotion.id,
+                        language,
+                        json.dumps([int(value) for value in message_ids]),
+                        kind,
+                        json.dumps(card, ensure_ascii=False, separators=(",", ":")),
+                        int(promotion.temperature),
+                        self.clock(),
+                    ),
+                )
+                connection.execute("COMMIT")
+            except sqlite3.Error as exc:
+                connection.execute("ROLLBACK")
+                raise StoreError(f"cannot record sent card: {exc}") from exc
+
+    def sent_cards_since(
+        self, source: str, native_id: str, since: float
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            try:
+                rows = self._connection.execute(
+                    "SELECT * FROM sent_cards WHERE source=? AND native_id=? "
+                    "AND sent_at>=? AND state!='deleted'",
+                    (source, native_id, since),
+                ).fetchall()
+            except sqlite3.Error as exc:
+                raise StoreError(f"cannot read sent cards: {exc}") from exc
+        return [
+            {
+                "user_id": str(row["user_id"]),
+                "chat_id": int(row["chat_id"]),
+                "source": str(row["source"]),
+                "native_id": str(row["native_id"]),
+                "language": str(row["language"]),
+                "message_ids": [int(value) for value in json.loads(row["message_ids_json"])],
+                "kind": str(row["kind"]),
+                "card": json.loads(row["card_json"]),
+                "delivered_temperature": int(row["delivered_temperature"]),
+                "state": str(row["state"]),
+                "sent_at": float(row["sent_at"]),
+            }
+            for row in rows
+        ]
+
+    def set_sent_card_state(
+        self, user_id: str, source: str, native_id: str, state: str
+    ) -> None:
+        with self._lock:
+            connection = self._begin()
+            try:
+                connection.execute(
+                    "UPDATE sent_cards SET state=? WHERE user_id=? AND source=? AND native_id=?",
+                    (state, str(user_id), source, native_id),
+                )
+                connection.execute("COMMIT")
+            except sqlite3.Error as exc:
+                connection.execute("ROLLBACK")
+                raise StoreError(f"cannot update sent card: {exc}") from exc
 
     def recently_delivered(self, user_id: str, promotion: Promotion) -> str | None:
         """Return why this user was already sent the same deal at this price or lower."""
@@ -2832,6 +2931,13 @@ class SQLiteStateStore:
                     (self.clock() - self.delivery_dedup_seconds,),
                 )
                 removed["delivered_fingerprints"] = max(0, cursor.rowcount)
+                # Cooling checks only look at the first minutes after delivery.
+                cursor = connection.execute(
+                    "DELETE FROM sent_cards WHERE rowid IN "
+                    "(SELECT rowid FROM sent_cards WHERE sent_at<? ORDER BY sent_at LIMIT 500)",
+                    (self.clock() - 86_400,),
+                )
+                removed["sent_cards"] = max(0, cursor.rowcount)
                 for table, column in (
                     ("seen_ids", "seen_at"),
                     ("seen_content", "seen_at"),

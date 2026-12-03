@@ -692,6 +692,14 @@ def load_config(path: str | Path) -> AppConfig:
                 raise ConfigurationError(
                     f"source {source.name}.watch_ttl_seconds must exceed settle_seconds"
                 )
+            cooling = _number(
+                source.settings.get("cooling_window_seconds", 0),
+                f"source {source.name}.cooling_window_seconds",
+            )
+            if not 0 <= cooling <= 3_600:
+                raise ConfigurationError(
+                    f"source {source.name}.cooling_window_seconds must be between 0 and 3600"
+                )
             for key in ("detail_concurrency", "detail_cache_size", "watch_limit"):
                 if (
                     key in source.settings

@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from .config import AppConfig, env_secret, load_factory, validate_runtime_config
+from .cooling import CoolingTracker
 from .delivery import TelegramDeliveryWorker
 from .evaluator import RetryableEvaluationError
 from .gemini import GeminiRequestBroker, GeminiStructuredClient
@@ -188,10 +189,26 @@ class Service:
                 preference_provider=provider,
             )
 
+        cooling_window = max(
+            (
+                float(source.settings.get("cooling_window_seconds", 0))
+                for source in config.sources
+                if source.enabled
+            ),
+            default=0.0,
+        )
+        self.cooling_tracker = (
+            CoolingTracker(self.store, self.sink, window_seconds=cooling_window)
+            if cooling_window > 0 and hasattr(self.sink, "edit_card")
+            else None
+        )
         self.pipeline = MultiUserPromotionPipeline(
             store=self.store,
             pipeline_factory=pipeline_for,
             preference_store_factory=preference_store_for,
+            temperature_observer=(
+                self.cooling_tracker.observe if self.cooling_tracker is not None else None
+            ),
         )
         self.delivery_worker = TelegramDeliveryWorker(
             self.store, self.sink, presenter=self.presenter

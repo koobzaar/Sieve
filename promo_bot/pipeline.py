@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from .bm25 import okapi_bm25
@@ -53,6 +53,13 @@ ACCESSORY_HEAD_TERMS = {
 
 REOBSERVATION_KEY = "reobservation"
 TEMPERATURE_REOBSERVATION = "temperature"
+# A source reports the new temperature of a deal it emitted moments ago.
+TEMPERATURE_UPDATE = "temperature_update"
+
+
+def is_temperature_update(promotion: Promotion) -> bool:
+    """Whether a source only reports the new temperature of a recently emitted deal."""
+    return promotion.metadata.get(REOBSERVATION_KEY) == TEMPERATURE_UPDATE
 
 
 def is_temperature_reobservation(promotion: Promotion) -> bool:
@@ -670,8 +677,10 @@ class MultiUserPromotionPipeline:
         store: Any,
         pipeline_factory: Callable[[Any, AtomicPreferenceProvider], PromotionPipeline],
         preference_store_factory: Callable[[Any], Any],
+        temperature_observer: Callable[[Promotion], Awaitable[None]] | None = None,
     ) -> None:
         self.store = store
+        self.temperature_observer = temperature_observer
         self.pipeline_factory = pipeline_factory
         self.preference_store_factory = preference_store_factory
         self._pipelines: dict[str, PromotionPipeline] = {}
@@ -747,6 +756,12 @@ class MultiUserPromotionPipeline:
         return results
 
     async def process(self, promotion: Promotion) -> dict[str, PipelineResult]:
+        if is_temperature_update(promotion) or is_temperature_reobservation(promotion):
+            # Temperature changes go to delivered cards first; plain updates stop here.
+            if self.temperature_observer is not None:
+                await self.temperature_observer(promotion)
+            if is_temperature_update(promotion):
+                return {}
         accounts = self.store.active_users()
         if not accounts:
             return {}

@@ -139,6 +139,15 @@ class TelegramEntity:
 
 
 @dataclass(frozen=True, slots=True)
+class SentCard:
+    """Telegram messages that carry one delivered card; the first is the card itself."""
+
+    message_ids: tuple[int, ...]
+    # "photo" when the card is a photo caption, "text" for a text message.
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
 class TelegramButton:
     text: str
     url: str

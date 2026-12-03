@@ -329,7 +329,8 @@ GEMINI_API_KEY=
 
 Common settings are in `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
-`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
+`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_PELANDO_COOLING_WINDOW_SECONDS`,
+`SIEVE_TELEGRAM_ENABLED`,
 `SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_PRESENTATION_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`,
 `SIEVE_GEMINI_RESEARCH_CAP`, `SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` and `SIEVE_LOG_LEVEL`.
 Advanced limits, initial aliases/rules and optional initial Telegram `chat_ids` stay in
@@ -412,6 +413,13 @@ anyone who already received it. Optionally, `settle_seconds` (`SIEVE_PELANDO_SET
 default 0) holds new deals before evaluation so their temperature can develop; deals that are
 already hot skip the wait. Watch state is in memory, bounded by `watch_limit` and
 `watch_ttl_seconds`; after a restart, replays of deals still in the feed are discarded.
+
+For `cooling_window_seconds` (`SIEVE_PELANDO_COOLING_WINDOW_SECONDS`, default 600) after a card is
+delivered, Sieve follows the deal's temperature on each feed poll (every `interval_seconds`, 120 by
+default). If it turns negative, the message is deleted from the user's chat. If it falls below its
+temperature at delivery, the card gets a "Cooling" note at the top, removed if the deal recovers.
+The phone notification has already fired by then. Following stops after a restart or when the deal
+leaves the first page of the feed; set 0 to disable.
 
 Enable or disable each source independently in `config/config.yaml`:
 

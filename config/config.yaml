@@ -152,3 +152,7 @@ sources:
       settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-0}
       watch_limit: 1000
       watch_ttl_seconds: 21600
+      # Seconds after delivery to follow a deal's temperature: if it turns negative the
+      # message is deleted; if it drops below its value at delivery the card is marked as
+      # cooling (removed if it recovers). 0 disables. Checked on every feed poll.
+      cooling_window_seconds: ${SIEVE_PELANDO_COOLING_WINDOW_SECONDS:-600}

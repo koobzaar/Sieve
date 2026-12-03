@@ -62,6 +62,10 @@ class _DetailCacheEntry:
     retry_at: float | None
 
 
+UPDATE_MARGIN_SECONDS = 600.0
+TEMPERATURE_UPDATE = "temperature_update"
+
+
 @dataclass(slots=True)
 class _WatchEntry:
     """In-memory observation of one feed deal while its temperature settles."""
@@ -71,6 +75,8 @@ class _WatchEntry:
     emitted: bool = False
     emitted_hot: bool = False
     reobserved: bool = False
+    emitted_at: float | None = None
+    reported_temperature: int | None = None
 
 
 class _FeedScriptParser(HTMLParser):
@@ -796,6 +802,7 @@ class PelandoSource:
         hot_temperature: int | None = None,
         watch_limit: int = 1000,
         watch_ttl_seconds: float = 21_600,
+        cooling_window_seconds: float = 0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.name = name
@@ -817,6 +824,14 @@ class PelandoSource:
         self.hot_temperature = hot_temperature
         self.watch_limit = max(1, watch_limit)
         self.watch_ttl_seconds = max(self.settle_seconds + 1.0, watch_ttl_seconds)
+        # Temperature changes are reported for this long after a deal is emitted;
+        # the margin covers evaluation, research and delivery before the card is sent.
+        self.cooling_window_seconds = max(0.0, cooling_window_seconds)
+        self.update_seconds = (
+            self.cooling_window_seconds + UPDATE_MARGIN_SECONDS
+            if self.cooling_window_seconds
+            else 0.0
+        )
         # Keyed by native id in first-seen order so expiry pops from the front.
         self._watch: OrderedDict[str, _WatchEntry] = OrderedDict()
 
@@ -1001,6 +1016,8 @@ class PelandoSource:
     def _release(self, entry: _WatchEntry) -> Promotion:
         entry.emitted = True
         entry.emitted_hot = self._is_hot(entry.promotion)
+        entry.emitted_at = self.clock()
+        entry.reported_temperature = entry.promotion.temperature
         return entry.promotion
 
     def select_ready(self, observed: list[Promotion]) -> list[Promotion]:
@@ -1026,12 +1043,31 @@ class PelandoSource:
                 and self._is_hot(promotion)
             ):
                 entry.reobserved = True
+                entry.reported_temperature = promotion.temperature
                 ready.append(
                     replace(
                         promotion,
                         metadata={
                             **promotion.metadata,
                             "reobservation": "temperature",
+                        },
+                    )
+                )
+            elif (
+                self.update_seconds > 0
+                and entry.emitted
+                and entry.emitted_at is not None
+                and now - entry.emitted_at <= self.update_seconds
+                and promotion.temperature is not None
+                and promotion.temperature != entry.reported_temperature
+            ):
+                entry.reported_temperature = promotion.temperature
+                ready.append(
+                    replace(
+                        promotion,
+                        metadata={
+                            **promotion.metadata,
+                            "reobservation": TEMPERATURE_UPDATE,
                         },
                     )
                 )
@@ -1069,8 +1105,15 @@ class PelandoSource:
                 error = exc
             try:
                 # Settled deals are released even while the feed is failing.
-                ready = await self._enrich_details(self.select_ready(observed))
-                for promotion in ready:
+                selected = self.select_ready(observed)
+                updates = [
+                    item
+                    for item in selected
+                    if item.metadata.get("reobservation") == TEMPERATURE_UPDATE
+                ]
+                fresh = [item for item in selected if all(item is not u for u in updates)]
+                # Temperature updates only need the feed value, never a detail fetch.
+                for promotion in [*await self._enrich_details(fresh), *updates]:
                     await emit(promotion)
             except asyncio.CancelledError:
                 raise
@@ -1121,4 +1164,5 @@ def create_pelando_source(
         hot_temperature=exceptional_temperature,
         watch_limit=int(settings.get("watch_limit", 1000)),
         watch_ttl_seconds=float(settings.get("watch_ttl_seconds", 21_600)),
+        cooling_window_seconds=float(settings.get("cooling_window_seconds", 0)),
     )

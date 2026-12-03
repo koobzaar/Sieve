@@ -360,7 +360,8 @@ opcional e também exige `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` e o login abaixo
 
 As opções comuns ficam em `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
-`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
+`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_PELANDO_COOLING_WINDOW_SECONDS`,
+`SIEVE_TELEGRAM_ENABLED`,
 `SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_PRESENTATION_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`,
 `SIEVE_GEMINI_RESEARCH_CAP`, `SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` e `SIEVE_LOG_LEVEL`.
 Limites avançados, aliases/regras iniciais e os `chat_ids` opcionais ficam em `config/config.yaml`.
@@ -488,6 +489,13 @@ excepcionais, e nunca é reenviada a quem já a recebeu. Opcionalmente, `settle_
 temperatura se formar; ofertas que já chegam quentes não esperam. O estado de observação fica em
 memória, limitado por `watch_limit` e `watch_ttl_seconds`; após reiniciar, replays de ofertas ainda
 visíveis no feed são descartados.
+
+Durante `cooling_window_seconds` (`SIEVE_PELANDO_COOLING_WINDOW_SECONDS`, padrão 600) depois da
+entrega de um cartão, o Sieve acompanha a temperatura da oferta a cada consulta ao feed (a cada
+`interval_seconds`, 120 por padrão). Se ela ficar negativa, a mensagem é apagada do chat. Se cair
+abaixo da temperatura no envio, o cartão ganha uma nota "Esfriando" no topo, que some se a oferta
+voltar a subir. A notificação no celular já terá tocado. O acompanhamento para após reiniciar ou
+quando a oferta sai da primeira página do feed; use 0 para desligar.
 
 Ative ou desative cada fonte separadamente em `config/config.yaml`:
 

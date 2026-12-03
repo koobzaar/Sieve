@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from .config import env_secret
-from .models import PreparedTelegramCard, Promotion
+from .models import PreparedTelegramCard, Promotion, SentCard
 from .telegram_formatter import TelegramFormatter, normalize_ui_language
 
 
@@ -151,7 +151,7 @@ class TelegramBotSink:
         json_payload: dict[str, Any] | None = None,
         data: dict[str, str] | None = None,
         files: dict[str, tuple[str, bytes, str]] | None = None,
-    ) -> None:
+    ) -> Any:
         try:
             response = await self.client.post(
                 f"{self.api_base}/{method}",
@@ -175,12 +175,15 @@ class TelegramBotSink:
         except (TypeError, ValueError, AttributeError):
             retry_after = None
         if response.is_error or not body.get("ok"):
+            description = str(body.get("description") or "")[:120]
             raise DeliveryError(
-                f"Telegram Bot API rejected {method}",
+                f"Telegram Bot API rejected {method}"
+                + (f": {description}" if description else ""),
                 retryable=response.status_code == 429 or response.status_code >= 500,
                 status_code=response.status_code,
                 retry_after=retry_after,
             )
+        return body.get("result")
 
     async def _send_card_text(
         self,
@@ -189,7 +192,7 @@ class TelegramBotSink:
         entities: list[dict[str, Any]],
         markup: dict[str, Any] | None,
         preview_url: str | None = None,
-    ) -> None:
+    ) -> int | None:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
@@ -203,12 +206,14 @@ class TelegramBotSink:
         }
         if markup is not None:
             payload["reply_markup"] = markup
-        await self._card_request("sendMessage", json_payload=payload)
+        return _message_id(await self._card_request("sendMessage", json_payload=payload))
 
-    async def send_card(self, chat_id: int, card: PreparedTelegramCard) -> None:
+    async def send_card(self, chat_id: int, card: PreparedTelegramCard) -> SentCard:
         markup = self._button(card)
         entities = [entity.to_dict() for entity in card.entities]
         main_markup = markup if not card.followup_texts else None
+        kind = "text"
+        main_id: int | None = None
         if card.media_path:
             path = Path(card.media_path)
             try:
@@ -216,7 +221,7 @@ class TelegramBotSink:
                     raise OSError("resolved photo exceeds Telegram upload limit")
                 photo_bytes = path.read_bytes()
             except OSError:
-                await self._send_card_text(chat_id, card.text, entities, main_markup)
+                main_id = await self._send_card_text(chat_id, card.text, entities, main_markup)
                 photo_bytes = None
             data = {
                 "chat_id": str(chat_id),
@@ -228,37 +233,76 @@ class TelegramBotSink:
                 data["reply_markup"] = json.dumps(main_markup, ensure_ascii=False)
             if photo_bytes is not None:
                 try:
-                    await self._card_request(
-                        "sendPhoto",
-                        data=data,
-                        files={
-                            "photo": (
-                                path.name,
-                                photo_bytes,
-                                card.media_mime_type or "image/jpeg",
-                            )
-                        },
+                    main_id = _message_id(
+                        await self._card_request(
+                            "sendPhoto",
+                            data=data,
+                            files={
+                                "photo": (
+                                    path.name,
+                                    photo_bytes,
+                                    card.media_mime_type or "image/jpeg",
+                                )
+                            },
+                        )
                     )
+                    kind = "photo"
                 except DeliveryError as exc:
                     if exc.retryable or exc.status_code not in {400, 413, 415, 422}:
                         raise
-                    await self._send_card_text(chat_id, card.text, entities, main_markup)
+                    main_id = await self._send_card_text(
+                        chat_id, card.text, entities, main_markup
+                    )
         else:
-            await self._send_card_text(
+            main_id = await self._send_card_text(
                 chat_id, card.text, entities, main_markup, card.preview_url
             )
+        message_ids = [main_id] if main_id is not None else []
         for index, followup in enumerate(card.followup_texts):
             followup_entities = (
                 card.followup_entities[index]
                 if index < len(card.followup_entities)
                 else ()
             )
-            await self._send_card_text(
+            followup_id = await self._send_card_text(
                 chat_id,
                 followup,
                 [entity.to_dict() for entity in followup_entities],
                 markup if index == len(card.followup_texts) - 1 else None,
             )
+            if followup_id is not None:
+                message_ids.append(followup_id)
+        return SentCard(tuple(message_ids), kind)
+
+    async def edit_card(
+        self, chat_id: int, message_id: int, kind: str, card: PreparedTelegramCard
+    ) -> None:
+        """Replace the text of a delivered card, keeping its buttons."""
+        markup = self._button(card)
+        entities = [entity.to_dict() for entity in card.entities]
+        payload: dict[str, Any] = {"chat_id": chat_id, "message_id": message_id}
+        if markup is not None:
+            payload["reply_markup"] = markup
+        if kind == "photo":
+            payload.update(caption=card.text, caption_entities=entities)
+            await self._card_request("editMessageCaption", json_payload=payload)
+            return
+        payload.update(
+            text=card.text,
+            entities=entities,
+            link_preview_options=(
+                {"url": card.preview_url, "prefer_large_media": True, "show_above_text": True}
+                if card.preview_url
+                else {"is_disabled": True}
+            ),
+        )
+        await self._card_request("editMessageText", json_payload=payload)
+
+    async def delete_messages(self, chat_id: int, message_ids: list[int]) -> None:
+        await self._card_request(
+            "deleteMessages",
+            json_payload={"chat_id": chat_id, "message_ids": message_ids[:100]},
+        )
 
     async def send(self, promotion: Promotion, reason: str) -> None:
         text, markup = TelegramFormatter(
@@ -311,3 +355,8 @@ def create_telegram_sink(
         timeout_seconds=float(settings.get("timeout_seconds", 15)),
         client=client,
     )
+
+
+def _message_id(result: Any) -> int | None:
+    value = result.get("message_id") if isinstance(result, dict) else None
+    return value if isinstance(value, int) else None

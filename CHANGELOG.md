@@ -12,6 +12,11 @@ All notable changes to Sieve are documented here.
   who opted into exceptional offers. An optional `settle_seconds` delay
   (`SIEVE_PELANDO_SETTLE_SECONDS`, 0 by default) can hold new deals before evaluation.
 
+- Pelando cooling follow-up (`cooling_window_seconds`, `SIEVE_PELANDO_COOLING_WINDOW_SECONDS`,
+  600 by default): for ten minutes after delivery, a deal whose temperature turns negative is
+  deleted from the chat, and one that drops below its delivered temperature is marked "Cooling"
+  until it recovers.
+
 - Optional grounded product research (`gemini.research_enabled`, `SIEVE_GEMINI_RESEARCH_ENABLED`):
   each delivered deal is followed by a prose report in the recipient's language (a bold verdict
   sentence written by Gemini, then up to four paragraphs on quality, complaints and price) with its

@@ -5,6 +5,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from .cooling import card_payload
+from .models import SentCard
 from .sink import DeliveryError
 
 
@@ -27,13 +29,34 @@ class TelegramDeliveryWorker:
         self.presenter = presenter
         self.clock = clock
 
+    def _remember(self, job: Any, card: Any, sent: Any) -> None:
+        """Keep a delivered card editable for cooling checks; never fail delivery."""
+        if not isinstance(sent, SentCard) or job.promotion.temperature is None:
+            return
+        try:
+            self.store.record_sent_card(
+                user_id=job.user_id,
+                chat_id=job.chat_id,
+                promotion=job.promotion,
+                language=job.language,
+                message_ids=sent.message_ids,
+                kind=sent.kind,
+                card=card_payload(card),
+            )
+        except Exception:
+            logger.exception(
+                "sent_card_record_failed",
+                extra={"event": "sent_card_record_failed", "delivery_id": job.id},
+            )
+
     async def drain_once(self, limit: int = 20) -> int:
         completed = 0
         for job in self.store.due_deliveries(limit=limit):
             try:
                 if self.presenter is not None:
                     card = await self.presenter.prepare(job)
-                    await self.sink.send_card(job.chat_id, card)
+                    sent = await self.sink.send_card(job.chat_id, card)
+                    self._remember(job, card, sent)
                 else:
                     await self.sink.send_to(
                         job.chat_id,
