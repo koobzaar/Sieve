@@ -110,7 +110,10 @@ def test_bm25_routing_defaults_and_validation(tmp_path) -> None:
         "verification",
         "localization",
         "reason",
+        "research",
     }
+    assert config.gemini["research_enabled"] is False
+    assert config.gemini["research_cap"] == 25
     assert config.gemini["daily_cap"] == 400
     assert config.gemini["evaluation_cap"] == 350
     assert config.gemini["preference_cap"] == 25
@@ -194,12 +197,15 @@ def test_tracked_config_is_complete_safe_and_valid() -> None:
     assert example.state_media_path == "/state/media"
     assert raw["gemini"]["api_key_env"] == "GEMINI_API_KEY"
     assert raw["gemini"]["thinking_level"] == "minimal"
-    assert raw["gemini"]["presentation_enabled"] is False
-    assert raw["gemini"]["daily_cap"] == 400
+    assert raw["gemini"]["presentation_enabled"] == "${SIEVE_GEMINI_PRESENTATION_ENABLED:-true}"
+    assert example.gemini["presentation_enabled"] is True
+    assert example.gemini["daily_cap"] == 400
+    assert example.gemini["research_cap"] == 25
+    assert example.delivery_dedup_seconds == 86_400
     assert all(
         raw["gemini"]["stages"][stage]["schema_version"]
         and raw["gemini"]["stages"][stage]["prompt_version"]
-        for stage in ("extraction", "verification", "localization", "reason")
+        for stage in ("extraction", "verification", "localization", "research")
     )
     assert "mode" not in raw["runtime"]
     assert all("mode" not in source for source in raw["sources"])
@@ -214,6 +220,8 @@ def test_tracked_config_is_complete_safe_and_valid() -> None:
         ("runtime", "shutdown_timeout_seconds", -1),
         ("state", "corpus_limit", 1.5),
         ("state", "retry_limit", -1),
+        ("state", "delivery_dedup_seconds", -1),
+        ("state", "delivery_dedup_seconds", 1.5),
         ("pipeline", "bm25_k1", 0),
         ("pipeline", "bm25_k1", float("nan")),
         ("pipeline", "bm25_b", 1.1),
@@ -331,3 +339,53 @@ def test_runtime_validation_checks_startup_without_opening_state(tmp_path, monke
     monkeypatch.setenv("TELEGRAM_ADMIN_USER_ID", "123")
     validate_runtime_config(load_config(path))
     assert not (tmp_path / "must-not-exist.db").exists()
+
+
+@pytest.mark.parametrize(
+    "settings,message",
+    [
+        ({"settle_seconds": -1}, "settle_seconds must be nonnegative"),
+        ({"settle_seconds": "soon"}, "settle_seconds must be a number"),
+        (
+            {"settle_seconds": 600, "watch_ttl_seconds": 600},
+            "watch_ttl_seconds must exceed settle_seconds",
+        ),
+        ({"watch_limit": 0}, "watch_limit must be positive"),
+    ],
+)
+def test_invalid_pelando_watch_settings_are_rejected(tmp_path, settings, message):
+    data = base_config()
+    data["sources"] = [
+        {
+            "name": "pelando",
+            "factory": "promo_bot.sources.pelando:create_pelando_source",
+            "enabled": False,
+            "settings": settings,
+        }
+    ]
+    path = tmp_path / "config.yaml"
+    write_yaml(path, data)
+    with pytest.raises(ConfigurationError, match=message):
+        load_config(path)
+
+
+def test_tracked_config_reads_research_budget_and_dedup_from_environment(monkeypatch):
+    path = Path("config/config.yaml")
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_ENABLED", "true")
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_CAP", "40")
+    monkeypatch.setenv("SIEVE_GEMINI_DAILY_CAP", "420")
+    monkeypatch.setenv("SIEVE_DELIVERY_DEDUP_SECONDS", "3600")
+
+    config = load_config(path)
+
+    assert config.gemini["research_enabled"] is True
+    assert config.gemini["research_cap"] == 40
+    assert config.gemini["daily_cap"] == 420
+    assert config.delivery_dedup_seconds == 3600
+
+    monkeypatch.setenv("SIEVE_GEMINI_DAILY_CAP", "400")
+    with pytest.raises(ConfigurationError, match="research_cap"):
+        load_config(path)
+
+    monkeypatch.setenv("SIEVE_GEMINI_RESEARCH_ENABLED", "false")
+    assert load_config(path).gemini["research_enabled"] is False

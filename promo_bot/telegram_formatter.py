@@ -721,7 +721,7 @@ class TelegramFormatter:
                 [
                     "",
                     f"<b>{self.t('promotion.reason')}</b>",
-                    f"<blockquote>{_clean(reason, 220)}</blockquote>",
+                    f"<blockquote>{_clean(reason, 600)}</blockquote>",
                 ]
             )
         destination = (

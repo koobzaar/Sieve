@@ -15,6 +15,8 @@ state:
   corpus_limit: 10000
   retry_limit: 100
   retry_ttl_seconds: 3600
+  # Do not re-announce a deal to the same user within this window unless it got cheaper.
+  delivery_dedup_seconds: ${SIEVE_DELIVERY_DEDUP_SECONDS:-86400}
 
 pipeline:
   gemini_evaluation_enabled: ${SIEVE_GEMINI_EVALUATION_ENABLED:-true}
@@ -37,7 +39,7 @@ pipeline:
 evaluator:
   factory: promo_bot.evaluator:create_gemini_evaluator
   settings:
-    max_output_tokens: 160
+    max_output_tokens: 320
 
 gemini:
   api_key_env: GEMINI_API_KEY
@@ -46,8 +48,36 @@ gemini:
   timeout_seconds: 20
   retries: 2
   thinking_level: minimal
-  presentation_enabled: false
-  daily_cap: 400
+  # Gemini reorganizes each delivered post (prices, coupons, seller, highlights) into a
+  # clean card; on failure the card falls back to title, price, coupons and reason.
+  presentation_enabled: ${SIEVE_GEMINI_PRESENTATION_ENABLED:-true}
+  # Grounded "is it worth it?" report for delivered deals. Needs a paid Gemini key:
+  # Google Search grounding is not available on the free tier.
+  research_enabled: ${SIEVE_GEMINI_RESEARCH_ENABLED:-false}
+  # Daily research requests; must fit in daily_cap minus evaluation and preference caps.
+  research_cap: ${SIEVE_GEMINI_RESEARCH_CAP:-25}
+  # Where research should look. Gemini cannot restrict Google Search to sites, so
+  # "prefer" is requested in the prompt; "avoid" is also filtered out of the shown
+  # sources, and a report left with no other source is not shown.
+  research_sources:
+    topics:
+      - name: technology
+        description: electronics, computers, components, peripherals, phones, TVs, audio and games
+        prefer:
+          - reddit.com
+          - linustechtips.com
+          - gamersnexus.net
+          - rtings.com
+          - notebookcheck.net
+          - techpowerup.com
+          - adrenaline.com.br
+      - name: other
+        description: any other product
+        prefer: [reddit.com]
+    # Allowed only to check recent prices, never to judge quality.
+    price_only: [zoom.com.br, buscape.com.br]
+    avoid: []
+  daily_cap: ${SIEVE_GEMINI_DAILY_CAP:-400}
   evaluation_cap: 350
   preference_cap: 25
   rpm_cap: 5
@@ -68,11 +98,11 @@ gemini:
       prompt_version: promotion-localization-prompt-v2
       max_input_chars: 8000
       max_output_tokens: 500
-    reason:
-      schema_version: promotion-reason-v1
-      prompt_version: promotion-reason-prompt-v1
-      max_input_chars: 1000
-      max_output_tokens: 120
+    research:
+      schema_version: promotion-research-v2
+      prompt_version: promotion-research-prompt-v2
+      max_input_chars: 4000
+      max_output_tokens: 1024
 
 preferences:
   enabled: ${SIEVE_PREFERENCES_ENABLED:-false}
@@ -117,3 +147,12 @@ sources:
       interval_seconds: 120
       timeout_seconds: 20
       user_agent: sieve/1.1.0-beta.2 (+private-use)
+      # Optional delay before evaluating new deals; 0 evaluates immediately. Deals that
+      # heat up later are re-checked for exceptional offers either way.
+      settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-0}
+      watch_limit: 1000
+      watch_ttl_seconds: 21600
+      # Seconds after delivery to follow a deal's temperature: if it turns negative the
+      # message is deleted; if it drops below its value at delivery the card is marked as
+      # cooling (removed if it recovers). 0 disables. Checked on every feed poll.
+      cooling_window_seconds: ${SIEVE_PELANDO_COOLING_WINDOW_SECONDS:-600}

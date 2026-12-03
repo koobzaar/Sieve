@@ -132,9 +132,19 @@ class TelegramEntity:
     type: str
     offset: int
     length: int
+    url: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {key: value for key, value in asdict(self).items() if value is not None}
+
+
+@dataclass(frozen=True, slots=True)
+class SentCard:
+    """Telegram messages that carry one delivered card; the first is the card itself."""
+
+    message_ids: tuple[int, ...]
+    # "photo" when the card is a photo caption, "text" for a text message.
+    kind: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,5 +165,9 @@ class PreparedTelegramCard:
     media_path: str | None = None
     media_mime_type: str | None = None
     followup_texts: tuple[str, ...] = ()
+    # Optional entities per follow-up, aligned with followup_texts by index.
+    followup_entities: tuple[tuple[TelegramEntity, ...], ...] = ()
     fallback: bool = False
     buttons: tuple[TelegramButton, ...] = ()
+    # Public image shown as a large link preview when the card is sent as text.
+    preview_url: str | None = None

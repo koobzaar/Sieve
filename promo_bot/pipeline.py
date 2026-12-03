@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from .bm25 import okapi_bm25
@@ -49,6 +49,22 @@ ACCESSORY_HEAD_TERMS = {
     "replacement",
     "suporte",
 }
+
+
+REOBSERVATION_KEY = "reobservation"
+TEMPERATURE_REOBSERVATION = "temperature"
+# A source reports the new temperature of a deal it emitted moments ago.
+TEMPERATURE_UPDATE = "temperature_update"
+
+
+def is_temperature_update(promotion: Promotion) -> bool:
+    """Whether a source only reports the new temperature of a recently emitted deal."""
+    return promotion.metadata.get(REOBSERVATION_KEY) == TEMPERATURE_UPDATE
+
+
+def is_temperature_reobservation(promotion: Promotion) -> bool:
+    """Whether a source re-emitted a known deal only because it became hot."""
+    return promotion.metadata.get(REOBSERVATION_KEY) == TEMPERATURE_REOBSERVATION
 
 
 def _matched_interest_terms(
@@ -135,12 +151,16 @@ class PromotionPipeline:
         self.delivery_language = "en"
         try:
             parameters = inspect.signature(self.evaluator.evaluate).parameters
-            self._evaluator_accepts_context = (
-                "preference_context" in parameters
-                or any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values())
+            accepts_kwargs = any(
+                item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
             )
+            self._evaluator_accepts_context = (
+                "preference_context" in parameters or accepts_kwargs
+            )
+            self._evaluator_accepts_language = "language" in parameters or accepts_kwargs
         except (TypeError, ValueError):
             self._evaluator_accepts_context = True
+            self._evaluator_accepts_language = False
 
     def bind_user(
         self, user_id: str, chat_id: int, *, language: str = "en"
@@ -153,6 +173,14 @@ class PromotionPipeline:
         self, promotion: Promotion, normalized: str, preference_context: str
     ) -> Evaluation:
         if self._evaluator_accepts_context:
+            if self.user_id is not None and self._evaluator_accepts_language:
+                # Write the reason in the recipient's language, not the admin's.
+                return await self.evaluator.evaluate(
+                    promotion,
+                    normalized,
+                    preference_context=preference_context,
+                    language=self.delivery_language,
+                )
             return await self.evaluator.evaluate(
                 promotion, normalized, preference_context=preference_context
             )
@@ -224,6 +252,11 @@ class PromotionPipeline:
             ),
         )
 
+    def _already_delivered(self, promotion: Promotion) -> str | None:
+        if self.user_id is None or not hasattr(self.store, "recently_delivered"):
+            return None
+        return self.store.recently_delivered(self.user_id, promotion)
+
     async def _deliver(self, promotion: Promotion, reason: str) -> bool:
         if self.user_id is not None and self.delivery_chat_id is not None:
             return bool(
@@ -246,6 +279,7 @@ class PromotionPipeline:
         *,
         skip_global_dedup: bool = False,
         corpus_preloaded: bool = False,
+        exceptional_only: bool = False,
     ) -> PipelineResult:
         snapshot = self.preference_provider.get_snapshot()
         blocked = fixed_filter(promotion)
@@ -290,6 +324,16 @@ class PromotionPipeline:
                 promotion,
                 PipelineResult(Decision.DISCARD, "constraints", constraint.violation),
             )
+
+        delivered = self._already_delivered(promotion)
+        if delivered is not None:
+            return self._record(
+                promotion,
+                PipelineResult(Decision.DISCARD, "deduplication", delivered),
+            )
+
+        if exceptional_only:
+            return await self._process_exceptional_only(promotion, constraint)
 
         raw_tokens = tokenize(normalized)
         if corpus_preloaded:
@@ -509,6 +553,42 @@ class PromotionPipeline:
             await self._deliver(promotion, evaluation.reason)
         return self._record(promotion, result)
 
+    async def _process_exceptional_only(
+        self, promotion: Promotion, constraint: Any
+    ) -> PipelineResult:
+        """Re-check an already evaluated deal for the exceptional bypass only."""
+        enabled = self.user_id is None or not hasattr(
+            self.store, "exceptional_offers_enabled"
+        ) or self.store.exceptional_offers_enabled(self.user_id)
+        exceptional = detect_exceptional(promotion, self.exceptional_temperature)
+        if not enabled or not exceptional.exceptional:
+            return self._record(
+                promotion,
+                PipelineResult(Decision.DISCARD, "reobservation", "not_exceptional"),
+            )
+        if constraint.may_match_interest and not constraint.all_proven:
+            # Uncertain interest matches were already judged on first sight.
+            return self._record(
+                promotion,
+                PipelineResult(
+                    Decision.DISCARD, "reobservation", "uncertain_exceptional"
+                ),
+            )
+        if not await self._deliver(promotion, exceptional.reason):
+            return self._record(
+                promotion,
+                PipelineResult(Decision.DISCARD, "deduplication", "already_delivered"),
+            )
+        return self._record(
+            promotion,
+            PipelineResult(
+                Decision.FORWARD,
+                "exceptional",
+                exceptional.reason,
+                exceptional=True,
+            ),
+        )
+
     async def process_retry(self, promotion: Promotion) -> Evaluation:
         if not self.gemini_evaluation_enabled:
             evaluation = Evaluation(Decision.DISCARD, "gemini_evaluation_disabled")
@@ -535,6 +615,14 @@ class PromotionPipeline:
                     "llm_retry",
                     evaluation.reason,
                 ),
+            )
+            return evaluation
+        delivered = self._already_delivered(promotion)
+        if delivered is not None:
+            evaluation = Evaluation(Decision.DISCARD, delivered)
+            self._record(
+                promotion,
+                PipelineResult(evaluation.decision, "llm_retry", evaluation.reason),
             )
             return evaluation
         if not constraint.matched_interest_ids:
@@ -589,16 +677,20 @@ class MultiUserPromotionPipeline:
         store: Any,
         pipeline_factory: Callable[[Any, AtomicPreferenceProvider], PromotionPipeline],
         preference_store_factory: Callable[[Any], Any],
+        temperature_observer: Callable[[Promotion], Awaitable[None]] | None = None,
     ) -> None:
         self.store = store
+        self.temperature_observer = temperature_observer
         self.pipeline_factory = pipeline_factory
         self.preference_store_factory = preference_store_factory
         self._pipelines: dict[str, PromotionPipeline] = {}
         self._providers: dict[str, AtomicPreferenceProvider] = {}
 
-    def _pipeline(self, account: Any) -> PromotionPipeline:
-        preference_store = self.preference_store_factory(account)
-        snapshot = preference_store.current_snapshot()
+    def _pipeline(
+        self, account: Any, snapshot: PreferenceSnapshot | None = None
+    ) -> PromotionPipeline:
+        if snapshot is None:
+            snapshot = self.preference_store_factory(account).current_snapshot()
         provider = self._providers.get(account.id)
         if provider is None:
             provider = AtomicPreferenceProvider(snapshot)
@@ -616,36 +708,69 @@ class MultiUserPromotionPipeline:
         )
         return pipeline
 
-    async def process(self, promotion: Promotion) -> dict[str, PipelineResult]:
-        accounts = self.store.active_users()
-        if not accounts:
-            return {}
-        idle: set[str] = set()
-        for account in accounts:
-            snapshot = self.preference_store_factory(account).current_snapshot()
-            if (
-                not snapshot.interests
-                and not self.store.exceptional_offers_enabled(account.id)
-            ):
-                idle.add(account.id)
-        participants = [account for account in accounts if account.id not in idle]
-        results: dict[str, PipelineResult] = {
-            account.id: self._record_external(
+    async def _run_user(
+        self,
+        account: Any,
+        snapshot: PreferenceSnapshot,
+        promotion: Promotion,
+        **options: bool,
+    ) -> PipelineResult:
+        try:
+            return await self._pipeline(account, snapshot).process(
+                promotion,
+                skip_global_dedup=True,
+                corpus_preloaded=True,
+                **options,
+            )
+        except Exception as exc:
+            logger.exception(
+                "user_evaluation_failure",
+                extra={
+                    "event": "user_evaluation_failure",
+                    "user_id": account.id,
+                    "promotion_id": promotion.id,
+                },
+            )
+            return self._record_external(
                 account.id,
                 promotion,
                 PipelineResult(
                     Decision.DISCARD,
-                    "idle",
-                    "no_interests_and_exceptional_disabled",
+                    "user_error",
+                    f"{type(exc).__name__}:evaluation_failed",
                 ),
             )
-            for account in accounts
-            if account.id in idle
-        }
-        if not participants:
-            return results
+
+    async def _process_reobservation(
+        self, promotion: Promotion, accounts: Sequence[Any]
+    ) -> dict[str, PipelineResult]:
+        """Offer a deal that became hot only to users who opted into exceptional offers."""
+        results: dict[str, PipelineResult] = {}
+        for account in accounts:
+            if not self.store.exceptional_offers_enabled(account.id):
+                continue
+            snapshot = self.preference_store_factory(account).current_snapshot()
+            results[account.id] = await self._run_user(
+                account, snapshot, promotion, exceptional_only=True
+            )
+        return results
+
+    async def process(self, promotion: Promotion) -> dict[str, PipelineResult]:
+        if is_temperature_update(promotion) or is_temperature_reobservation(promotion):
+            # Temperature changes go to delivered cards first; plain updates stop here.
+            if self.temperature_observer is not None:
+                await self.temperature_observer(promotion)
+            if is_temperature_update(promotion):
+                return {}
+        accounts = self.store.active_users()
+        if not accounts:
+            return {}
+        if is_temperature_reobservation(promotion):
+            return await self._process_reobservation(promotion, accounts)
+        # Replays are common and cheap to detect; reject them before loading
+        # any per-user preference snapshot.
         if self.store.check_and_mark_native(promotion):
-            results.update({
+            return {
                 account.id: self._record_external(
                     account.id,
                     promotion,
@@ -655,11 +780,31 @@ class MultiUserPromotionPipeline:
                         "native_replay",
                     ),
                 )
-                for account in participants
-            })
+                for account in accounts
+            }
+        results: dict[str, PipelineResult] = {}
+        participants: list[tuple[Any, PreferenceSnapshot]] = []
+        for account in accounts:
+            snapshot = self.preference_store_factory(account).current_snapshot()
+            if (
+                not snapshot.interests
+                and not self.store.exceptional_offers_enabled(account.id)
+            ):
+                results[account.id] = self._record_external(
+                    account.id,
+                    promotion,
+                    PipelineResult(
+                        Decision.DISCARD,
+                        "idle",
+                        "no_interests_and_exceptional_disabled",
+                    ),
+                )
+            else:
+                participants.append((account, snapshot))
+        if not participants:
             return results
         duplicates: dict[str, str] = {}
-        for account in participants:
+        for account, _ in participants:
             reason = self.store.check_near_duplicate(account.id, promotion)
             if reason is not None:
                 duplicates[account.id] = reason
@@ -669,7 +814,7 @@ class MultiUserPromotionPipeline:
                 raw_tokens,
                 raw_tokens=raw_tokens,
             )
-        for account in participants:
+        for account, snapshot in participants:
             if account.id in duplicates:
                 results[account.id] = self._record_external(
                     account.id,
@@ -681,30 +826,7 @@ class MultiUserPromotionPipeline:
                     ),
                 )
                 continue
-            try:
-                results[account.id] = await self._pipeline(account).process(
-                    promotion,
-                    skip_global_dedup=True,
-                    corpus_preloaded=True,
-                )
-            except Exception as exc:
-                logger.exception(
-                    "user_evaluation_failure",
-                    extra={
-                        "event": "user_evaluation_failure",
-                        "user_id": account.id,
-                        "promotion_id": promotion.id,
-                    },
-                )
-                results[account.id] = self._record_external(
-                    account.id,
-                    promotion,
-                    PipelineResult(
-                        Decision.DISCARD,
-                        "user_error",
-                        f"{type(exc).__name__}:evaluation_failed",
-                    ),
-                )
+            results[account.id] = await self._run_user(account, snapshot, promotion)
         return results
 
     def _record_external(

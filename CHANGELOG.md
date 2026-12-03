@@ -4,6 +4,46 @@ All notable changes to Sieve are documented here.
 
 ## Unreleased
 
+### Added
+
+- Per-user delivery history (`state.delivery_dedup_seconds`, 24 hours by default): a deal already
+  sent to a user is not announced again, or sent to Gemini, unless its price dropped.
+- Pelando temperature watch: a deal that becomes hot after evaluation is re-checked once for users
+  who opted into exceptional offers. An optional `settle_seconds` delay
+  (`SIEVE_PELANDO_SETTLE_SECONDS`, 0 by default) can hold new deals before evaluation.
+
+- Pelando cooling follow-up (`cooling_window_seconds`, `SIEVE_PELANDO_COOLING_WINDOW_SECONDS`,
+  600 by default): for ten minutes after delivery, a deal whose temperature turns negative is
+  deleted from the chat, and one that drops below its delivered temperature is marked "Cooling"
+  until it recovers.
+
+- Optional grounded product research (`gemini.research_enabled`, `SIEVE_GEMINI_RESEARCH_ENABLED`):
+  each delivered deal is followed by a prose report in the recipient's language (a bold verdict
+  sentence written by Gemini, then up to four paragraphs on quality, complaints and price) with its
+  sources, using Gemini's Google Search tool. Requires a paid Gemini key and is limited by
+  `gemini.research_cap`. Preferred, price-only and avoided sites per topic are set in
+  `gemini.research_sources`.
+
+### Changed
+
+- Cards never copy the raw post text. Gemini presentation (`gemini.presentation_enabled`,
+  `SIEVE_GEMINI_PRESENTATION_ENABLED`) is now on by default and turns the post into verified facts
+  (prices, coupons, seller); without it the card shows title, price, extracted coupon codes and
+  reason. The separate Gemini reason rewrite was removed: the evaluator already writes the reason in
+  the recipient's language.
+- Product research is part of the card message instead of a second message. Long cards are sent
+  as text with the public source image as a large link preview. Research results are cached per
+  user and shown with Google's Search Suggestions as links, following the grounding terms.
+- Promotion cards no longer use emoji (title, category, coupon, seller and "View deal" button).
+  Structure comes from Telegram entities instead: long post bodies and the research report are
+  collapsed quotes, the match reason has its localized heading on every card layout, and sources are
+  italic.
+- Gemini match reasons are now two to four sentences (matched interest, price versus your limit,
+  caveats) and appear under the localized "Why it matched" heading; `evaluator.settings.max_output_tokens`
+  defaults to 320.
+- Pelando no longer re-emits every visible deal on each poll, and native replays are rejected
+  before loading any per-user preference snapshot, so replays no longer fill the decision history.
+
 ## 1.1.0-beta.2 - 2026-07-28
 
 ### Added

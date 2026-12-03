@@ -102,7 +102,9 @@ A ordem é intencional:
 
 1. verificações fixas de spam e exclusões explícitas;
 2. regras prioritárias `allow`/`deny`;
-3. deduplicação persistente;
+3. deduplicação persistente, incluindo o histórico de entregas por usuário (24 horas por padrão em
+   `state.delivery_dedup_seconds`, ou `SIEVE_DELIVERY_DEDUP_SECONDS`; `0` desativa): reposts não são anunciados de novo nem enviados ao
+   Gemini, a menos que estejam mais baratos;
 4. restrições determinísticas de preço e atributos;
 5. tratamento de ofertas excepcionais;
 6. relevância lexical ponderada com BM25 e roteamento por duas faixas;
@@ -113,18 +115,64 @@ Uma violação de preço identificada com segurança nunca é ignorada por uma o
 uma oferta excepcional parece relevante, mas não é possível comprovar um atributo obrigatório, ela
 vai ao Gemini em vez de ser descartada pelo BM25.
 
-A avaliação de promoções pelo Gemini é opcional e a apresentação é determinística por padrão.
+A avaliação de promoções pelo Gemini é opcional e a apresentação pelo Gemini vem ligada por padrão.
 Com `pipeline.gemini_evaluation_enabled: false`, as mensagens de preferência em linguagem natural
 ainda usam Gemini, mas a decisão sobre promoções fica determinística. Somente ofertas excepcionais
 comprovadas e candidatos acima do limiar superior do BM25, aprovados por todos os gates e em modo
 `live`, podem ser entregues. Casos intermediários ou incertos, corpus frio, rebuild de aliases,
 auditorias e retries pendentes são descartados sem chamar Gemini.
 
-Depois da aceitação, o cartão é montado deterministicamente com os dados normalizados da promoção,
-incluindo preço e comentário enriquecidos do Pelando. Marcações hostis continuam como texto
-simples, e até três links capturados deterministicamente podem virar botões. A mídia nunca é
+Posts de origem costumam ser bagunçados, então o texto deles nunca é copiado para o cartão. Com
+`gemini.presentation_enabled` (`SIEVE_GEMINI_PRESENTATION_ENABLED`, ligado por padrão), o Gemini
+extrai os dados da oferta com evidência do post, um segundo pedido os verifica e um terceiro os
+traduz; o código monta produto, preços, desconto, cupons, loja e destaques. A extração fica em cache
+por post e a tradução por idioma, então uma oferta custa no máximo três pedidos, não importa
+quantos usuários a recebam. Se a apresentação estiver desligada, o orçamento acabar ou uma checagem
+falhar, o cartão mostra título, preço, os códigos de cupom das linhas que falam em cupom e o motivo.
+Marcações hostis continuam como texto simples, e até três links capturados deterministicamente podem
+virar botões. A mídia nunca é
 enviada ao modelo: fotos do Telegram e imagens do Pelando são validadas, limitadas a 10 MB,
 armazenadas em `/state/media` e removidas quando todas as entregas terminam.
+
+Quando o Gemini aprova uma oferta, o cartão explica o motivo em **Por que combinou**: o interesse
+que combinou, como o preço se compara ao seu limite e qualquer ressalva, em duas a quatro frases.
+
+### Pesquisa do produto
+
+Com `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), cada oferta entregue traz, na mesma
+mensagem, um relatório no idioma de quem recebe: um veredito de uma frase em negrito, escrito pelo
+Gemini, e depois dois a quatro parágrafos (até 1.500 caracteres, recolhidos até tocar) sobre
+qualidade e confiabilidade segundo análises e donos, reclamações comuns e como o preço se compara
+aos preços recentes, seguidos das fontes usadas e das Search Suggestions do Google. Uma legenda de
+foto comporta só 1.024 caracteres, então um cartão com pesquisa é enviado como texto, com a imagem
+pública da oferta (Pelando) como prévia grande de link acima dele; fotos do Telegram sem URL pública
+ficam de fora nesse caso. O Gemini pesquisa com a
+ferramenta Google Search, e o relatório só aparece quando a resposta se apoia em pelo menos uma
+fonte e traz Search Suggestions; caso contrário, o cartão é enviado sem ele. A pesquisa só roda
+depois da aceitação, fica em cache por usuário, produto e preço e é limitada a `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) pedidos por
+dia do Pacífico (25 por padrão, contados dentro de `daily_cap`, definido em
+`SIEVE_GEMINI_DAILY_CAP`). Use `SIEVE_GEMINI_RESEARCH_ENABLED=false` para desligar a pesquisa.
+
+`gemini.research_sources`, em `config/config.yaml`, define onde a pesquisa deve procurar. Cada tópico
+tem um nome, uma descrição que o Gemini usa para escolhê-lo e os domínios preferidos (tecnologia usa
+por padrão Reddit, Linus Tech Tips, Gamers Nexus, RTINGS, Notebookcheck, TechPowerUp e Adrenaline).
+Domínios em `price_only` (Zoom e Buscapé por padrão) servem para conferir preço, nunca para julgar
+qualidade, e `avoid` lista domínios que não devem ser usados. A API do Gemini não consegue limitar o
+Google Search a sites específicos, então as preferências são instruções no prompt; os domínios
+evitados também são removidos das fontes exibidas, e um relatório que fica sem nenhuma outra fonte
+não é enviado.
+
+Os termos do Google para resultados com busca exigem mostrar as Search Suggestions junto com eles,
+sem modificação, só para o usuário que recebeu o resultado, e restringem cache. O Telegram não
+consegue exibir o widget de sugestões do Google, então o Sieve mostra cada sugestão como link de
+texto para a mesma página de busca do Google, nunca reaproveita um relatório para outro usuário e
+nunca edita o texto do relatório. Os termos não tratam de apps de chat, então isso é uma adaptação
+de boa-fé, não uma garantia; deixe a pesquisa desligada se isso não for aceitável no seu uso.
+
+A busca no Google exige uma chave **paga** da API do Gemini; ela não existe no plano gratuito. Nos
+modelos Gemini 3 em diante, o Google cobra cada consulta de busca feita pelo modelo: 5.000 por mês
+são grátis, depois US$ 14 a cada mil, com limite de 1.500 por dia (preços conferidos em
+2026-12-03). Um relatório pode fazer várias consultas.
 
 ## Interface privada e acessível
 
@@ -312,7 +360,10 @@ opcional e também exige `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` e o login abaixo
 
 As opções comuns ficam em `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
-`SIEVE_PELANDO_ENABLED`, `SIEVE_TELEGRAM_ENABLED`, `SIEVE_PREFERENCES_ENABLED` e `SIEVE_LOG_LEVEL`.
+`SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_PELANDO_COOLING_WINDOW_SECONDS`,
+`SIEVE_TELEGRAM_ENABLED`,
+`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_PRESENTATION_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`,
+`SIEVE_GEMINI_RESEARCH_CAP`, `SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` e `SIEVE_LOG_LEVEL`.
 Limites avançados, aliases/regras iniciais e os `chat_ids` opcionais ficam em `config/config.yaml`.
 Sem variáveis de ambiente, o YAML mantém fontes e preferências desativadas. Nunca faça commit
 de tokens, chaves, estado SQLite ou arquivos de sessão do Telegram.
@@ -430,6 +481,22 @@ Todas as fontes começam desativadas no modelo copiado. Ative apenas os adaptado
 | Grupos/canais do Telegram | Qualquer grupo ou canal acessível à conta de usuário | Desativada | Credenciais do Telethon e sessão persistida; `chat_ids` de bootstrap opcionais |
 | [Pelando `/recentes`](https://www.pelando.com.br/recentes) | Site de promoções voltado ao Brasil | Desativada | Sem conta; intervalo, timeout e user agent são opcionais |
 
+As ofertas do Pelando são avaliadas assim que aparecem, e ofertas já avaliadas não são reemitidas
+a cada consulta. Se uma oferta avaliada atingir `pipeline.exceptional_temperature` depois,
+enquanto ainda estiver no feed, ela é reavaliada uma única vez, apenas para quem ativou ofertas
+excepcionais, e nunca é reenviada a quem já a recebeu. Opcionalmente, `settle_seconds`
+(`SIEVE_PELANDO_SETTLE_SECONDS`, padrão 0) segura ofertas novas antes da avaliação para a
+temperatura se formar; ofertas que já chegam quentes não esperam. O estado de observação fica em
+memória, limitado por `watch_limit` e `watch_ttl_seconds`; após reiniciar, replays de ofertas ainda
+visíveis no feed são descartados.
+
+Durante `cooling_window_seconds` (`SIEVE_PELANDO_COOLING_WINDOW_SECONDS`, padrão 600) depois da
+entrega de um cartão, o Sieve acompanha a temperatura da oferta a cada consulta ao feed (a cada
+`interval_seconds`, 120 por padrão). Se ela ficar negativa, a mensagem é apagada do chat. Se cair
+abaixo da temperatura no envio, o cartão ganha uma nota "Esfriando" no topo, que some se a oferta
+voltar a subir. A notificação no celular já terá tocado. O acompanhamento para após reiniciar ou
+quando a oferta sai da primeira página do feed; use 0 para desligar.
+
 Ative ou desative cada fonte separadamente em `config/config.yaml`:
 
 ```yaml
@@ -470,7 +537,7 @@ pipeline:
 
 Desativar a avaliação troca o fallback do Gemini por descarte. A escala do BM25 não é universal;
 colecione evidências com replay e shadow e ajuste `bm25_auto_forward_threshold` manualmente antes de
-usar `live`. Promoções aceitas continuam usando apresentação determinística.
+usar `live`. A apresentação das promoções aceitas segue `gemini.presentation_enabled`.
 
 Cada tentativa Gemini é serializada e persistida antes da requisição HTTP. Os padrões permitem 400
 tentativas por dia de cota do Pacífico, no máximo 350 avaliações e 25 chamadas de preferências, com

@@ -10,6 +10,8 @@ from typing import Any, Callable, Literal
 
 import yaml
 
+from .research import DEFAULT_RESEARCH_SOURCES, valid_domain
+
 
 class ConfigurationError(ValueError):
     pass
@@ -60,6 +62,7 @@ class AppConfig:
     corpus_limit: int
     retry_limit: int
     retry_ttl_seconds: int
+    delivery_dedup_seconds: int
     memory_limit_mb: int
     profile: str
     aliases: dict[str, list[str]]
@@ -83,6 +86,51 @@ class AppConfig:
     failure_alert_threshold: int = 3
     llm_outage_alert_seconds: int = 300
     shutdown_timeout_seconds: int = 30
+
+
+def _domain_list(value: Any, key: str) -> list[str]:
+    if not isinstance(value, list) or len(value) > 20:
+        raise ConfigurationError(f"{key} must be a list of at most 20 domains")
+    domains = [str(item).strip().casefold() for item in value]
+    for domain in domains:
+        if not valid_domain(domain):
+            raise ConfigurationError(f"{key} has an invalid domain: {domain!r}")
+    return list(dict.fromkeys(domains))
+
+
+def _research_sources(value: Any) -> dict[str, Any]:
+    key = "gemini.research_sources"
+    sources = _mapping(value, key)
+    unknown = set(sources) - {"topics", "price_only", "avoid"}
+    if unknown:
+        raise ConfigurationError(f"{key} has unknown keys: {sorted(unknown)}")
+    topics = sources.get("topics", [])
+    if not isinstance(topics, list) or not 1 <= len(topics) <= 10:
+        raise ConfigurationError(f"{key}.topics must list 1 to 10 topics")
+    validated: list[dict[str, Any]] = []
+    for index, raw_topic in enumerate(topics):
+        topic = _mapping(raw_topic, f"{key}.topics[{index}]")
+        if set(topic) != {"name", "description", "prefer"}:
+            raise ConfigurationError(
+                f"{key}.topics[{index}] needs exactly name, description and prefer"
+            )
+        name = str(topic["name"]).strip()
+        description = str(topic["description"]).strip()
+        if not name or len(name) > 40 or not description or len(description) > 200:
+            raise ConfigurationError(
+                f"{key}.topics[{index}] name (1-40) or description (1-200) is invalid"
+            )
+        prefer = _domain_list(topic["prefer"], f"{key}.topics[{index}].prefer")
+        if not prefer:
+            raise ConfigurationError(f"{key}.topics[{index}].prefer must not be empty")
+        validated.append({"name": name, "description": description, "prefer": prefer})
+    price_only = _domain_list(sources.get("price_only", []), f"{key}.price_only")
+    avoid = _domain_list(sources.get("avoid", []), f"{key}.avoid")
+    preferred = {domain for topic in validated for domain in topic["prefer"]}
+    overlap = sorted(set(avoid) & (preferred | set(price_only)))
+    if overlap:
+        raise ConfigurationError(f"{key}.avoid conflicts with other lists: {overlap}")
+    return {"topics": validated, "price_only": price_only, "avoid": avoid}
 
 
 def _mapping(value: Any, key: str) -> dict[str, Any]:
@@ -300,6 +348,8 @@ def load_config(path: str | Path) -> AppConfig:
         "retries": evaluator_settings.get("retries", 3),
         "thinking_level": "minimal",
         "presentation_enabled": False,
+        "research_enabled": False,
+        "research_cap": 25,
         "daily_cap": 400,
         "evaluation_cap": 350,
         "preference_cap": 25,
@@ -333,6 +383,7 @@ def load_config(path: str | Path) -> AppConfig:
         ("daily_cap", 1, 500),
         ("evaluation_cap", 1, 500),
         ("preference_cap", 1, 500),
+        ("research_cap", 0, 500),
         ("rpm_cap", 1, 60),
         ("ledger_retention_days", 1, 365),
     ):
@@ -342,6 +393,12 @@ def load_config(path: str | Path) -> AppConfig:
                 f"gemini.{key} must be between {minimum} and {maximum}"
             )
         gemini_settings[key] = value
+    gemini_settings["research_enabled"] = _boolean(
+        gemini_settings["research_enabled"], "gemini.research_enabled"
+    )
+    gemini_settings["research_sources"] = _research_sources(
+        gemini_settings.get("research_sources", DEFAULT_RESEARCH_SOURCES)
+    )
     reserved_stage_requests = (
         gemini_settings["evaluation_cap"] + gemini_settings["preference_cap"]
     )
@@ -349,11 +406,23 @@ def load_config(path: str | Path) -> AppConfig:
         raise ConfigurationError(
             "gemini evaluation and preference caps cannot exceed the daily cap"
         )
+    if (
+        gemini_settings["research_enabled"]
+        and reserved_stage_requests + gemini_settings["research_cap"]
+        > gemini_settings["daily_cap"]
+    ):
+        raise ConfigurationError(
+            "gemini.research_cap plus evaluation and preference caps cannot exceed "
+            "the daily cap"
+        )
     stage_defaults = {
         "extraction": (12_000, 900),
         "verification": (20_000, 700),
         "localization": (8_000, 500),
+        # Unused since the evaluator writes the reason in the user's language;
+        # still accepted so older configuration files keep loading.
         "reason": (1_000, 120),
+        "research": (4_000, 1_024),
     }
     raw_stages = _mapping(gemini_settings.get("stages", {}), "gemini.stages")
     unknown_stages = set(raw_stages) - set(stage_defaults)
@@ -528,6 +597,10 @@ def load_config(path: str | Path) -> AppConfig:
         retry_ttl_seconds=_integer(
             state.get("retry_ttl_seconds", 3_600), "state.retry_ttl_seconds"
         ),
+        delivery_dedup_seconds=_integer(
+            state.get("delivery_dedup_seconds", 86_400),
+            "state.delivery_dedup_seconds",
+        ),
         memory_limit_mb=_integer(
             runtime.get("memory_limit_mb", 220), "runtime.memory_limit_mb"
         ),
@@ -583,6 +656,8 @@ def load_config(path: str | Path) -> AppConfig:
     ):
         if getattr(config, key) <= 0:
             raise ConfigurationError(f"{key} must be positive")
+    if config.delivery_dedup_seconds < 0:
+        raise ConfigurationError("state.delivery_dedup_seconds must be nonnegative")
     if config.cold_start_documents < 0:
         raise ConfigurationError("pipeline.cold_start_documents must be nonnegative")
     if config.bm25_k1 <= 0:
@@ -607,7 +682,25 @@ def load_config(path: str | Path) -> AppConfig:
                     raise ConfigurationError(
                         f"source {source.name}.{key} must be positive"
                     )
-            for key in ("detail_concurrency", "detail_cache_size"):
+            settle = source.settings.get("settle_seconds", 0)
+            if _number(settle, f"source {source.name}.settle_seconds") < 0:
+                raise ConfigurationError(
+                    f"source {source.name}.settle_seconds must be nonnegative"
+                )
+            ttl = source.settings.get("watch_ttl_seconds", 21_600)
+            if _number(ttl, f"source {source.name}.watch_ttl_seconds") <= settle:
+                raise ConfigurationError(
+                    f"source {source.name}.watch_ttl_seconds must exceed settle_seconds"
+                )
+            cooling = _number(
+                source.settings.get("cooling_window_seconds", 0),
+                f"source {source.name}.cooling_window_seconds",
+            )
+            if not 0 <= cooling <= 3_600:
+                raise ConfigurationError(
+                    f"source {source.name}.cooling_window_seconds must be between 0 and 3600"
+                )
+            for key in ("detail_concurrency", "detail_cache_size", "watch_limit"):
                 if (
                     key in source.settings
                     and _integer(source.settings[key], f"source {source.name}.{key}")

@@ -12,6 +12,7 @@ from promo_bot.delivery import TelegramDeliveryWorker
 from promo_bot.gemini import GeminiStructuredClient
 from promo_bot.models import MediaReference, PreparedTelegramCard, Promotion, TelegramButton
 from promo_bot.presentation import (
+    coupon_codes,
     MediaError,
     MediaResolver,
     PromotionPresenter,
@@ -222,12 +223,11 @@ async def test_nike_cards_are_isolated_cached_and_localized_per_language(tmp_pat
         sink = CardSink()
         assert await TelegramDeliveryWorker(store, sink, presenter=presenter).drain_once() == 2
 
-    assert len(requests) == 6
+    assert len(requests) == 4
     systems = [body["systemInstruction"]["parts"][0]["text"] for body in requests]
     assert sum("factual data extractor" in value for value in systems) == 1
     assert sum("independent grounding" in value for value in systems) == 1
     assert sum("localize verified" in value for value in systems) == 2
-    assert sum("Rewrite one validated" in value for value in systems) == 2
     for body in requests:
         assert len(body["contents"]) == 1
         assert body["generationConfig"]["temperature"] == 0
@@ -245,11 +245,12 @@ async def test_nike_cards_are_isolated_cached_and_localized_per_language(tmp_pat
     en_card = next(card for chat, card in sink.cards if chat == 202)
     assert "R$ 308,00" in pt_card.text and "R$ 589,00" in pt_card.text
     assert "48% OFF" in pt_card.text and "PRAMODA" in pt_card.text
-    assert "Tamanhos 38 a 44" in pt_card.text and "Apareceu porque" in pt_card.text
+    assert "Tamanhos 38 a 44" in pt_card.text and "historical low" in pt_card.text
+    assert "Por que combinou" in pt_card.text and "Why it matched" in en_card.text
     assert pt_card.button_text == "Ver oferta"
     assert pt_card.media_path and en_card.media_path
     assert "R$ 308.00" in en_card.text and "Sizes 38 to 44" in en_card.text
-    assert "lowest historical price" in en_card.text and en_card.button_text == "View offer"
+    assert "historical low" in en_card.text and en_card.button_text == "View offer"
     store.close()
 
 
@@ -355,9 +356,9 @@ async def test_poisoning_in_any_source_field_uses_uncached_original_fallback(
 
 @pytest.mark.parametrize(
     ("failed_stage", "expected_calls"),
-    [("extraction", 1), ("verification", 2), ("localization", 3), ("reason", 4)],
+    [("extraction", 1), ("verification", 2), ("localization", 3)],
 )
-async def test_every_gemini_stage_outage_delivers_safe_original(
+async def test_every_gemini_stage_outage_delivers_a_clean_fallback(
     tmp_path, failed_stage, expected_calls
 ) -> None:
     calls = []
@@ -393,7 +394,10 @@ async def test_every_gemini_stage_outage_delivers_safe_original(
             media_resolver=MediaResolver(tmp_path / "media", client=http),
         )
         card = await presenter.prepare(store.due_deliveries()[0])
-    assert card.fallback and NIKE_TEXT in card.text
+    assert card.fallback
+    assert card.text.startswith("Nike\n")
+    assert "PRAMODA" in card.text and "Use o Cupom" not in card.text
+    assert "matched" in card.text
     assert len(calls) == expected_calls
     store.close()
 
@@ -422,7 +426,9 @@ async def test_sparse_source_fallback_keeps_title_price_and_offer_button(tmp_pat
         card = await presenter.prepare(store.due_deliveries()[0])
 
     assert card.fallback is True
-    assert card.text == "🏷️ Tênis Puma CC Park Vulc (Tam 35 ao 44)\n\nR$ 199,90"
+    assert card.text == (
+        "Tênis Puma CC Park Vulc (Tam 35 ao 44)\nR$ 199,90\n\nPor que combinou\nmatched"
+    )
     assert card.button_text == "Ver oferta"
     assert card.button_url == "https://example.test/puma"
     store.close()
@@ -471,7 +477,7 @@ async def test_disabled_presentation_is_deterministic_and_keeps_pelando_enrichme
     assert calls == 0
     assert card.fallback is False
     assert "R$ 39,00" in card.text
-    assert "Oferta do dia magalu" in card.text
+    assert "Oferta do dia magalu" not in card.text
     assert "<b>compacta</b>" in card.text
     assert "Combina com seus interesses configurados." in card.text
     assert "▎" not in card.text
@@ -701,7 +707,7 @@ async def test_no_outbox_job_means_zero_presentation_calls(tmp_path) -> None:
     store.close()
 
 
-async def test_shared_language_localization_and_distinct_reason_cache_scopes(tmp_path) -> None:
+async def test_shared_language_localization_is_cached_across_users(tmp_path) -> None:
     calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -739,7 +745,7 @@ async def test_shared_language_localization_and_distinct_reason_cache_scopes(tmp
             media_resolver=MediaResolver(tmp_path / "media", client=http),
         )
         assert await TelegramDeliveryWorker(store, CardSink(), presenter=presenter).drain_once() == 3
-    assert calls == ["extract", "verify", "localize", "reason:one", "reason:two"]
+    assert calls == ["extract", "verify", "localize"]
     store.close()
 
 
@@ -815,3 +821,83 @@ async def test_oversized_source_and_exact_content_cache_isolation(tmp_path) -> N
 
     assert promotion_content_hash(first) != promotion_content_hash(second)
     store.close()
+
+
+def test_deterministic_card_skips_post_text_but_keeps_coupons() -> None:
+    presenter = object.__new__(PromotionPresenter)
+    card = presenter._deterministic(
+        Promotion(
+            id="hot",
+            source="pelando",
+            title="Monitor LG 27GR75Q",
+            text="🔥🔥 MONITOR LG!!!\nDe 1.499 por 999\nUse o cupom: LGMONITOR10\nCorre!!!",
+            price=Decimal("999"),
+            temperature=412,
+        ),
+        "Combina com monitor.",
+        "pt-BR",
+        None,
+    )
+
+    assert card.text == (
+        "Monitor LG 27GR75Q\nR$ 999,00\n\nCupom\nLGMONITOR10\n\n"
+        "Por que combinou\nCombina com monitor."
+    )
+    slices = [
+        (entity.type, _slice_utf16(card.text, entity.offset, entity.length))
+        for entity in card.entities
+    ]
+    assert ("code", "LGMONITOR10") in slices
+    assert ("blockquote", "Combina com monitor.") in slices
+
+
+@pytest.mark.parametrize(
+    ("text", "codes"),
+    [
+        ("Cupom: PRAMODA", ["PRAMODA"]),
+        ("Use os cupons NIKE10 ou NIKE20 no carrinho", ["NIKE10", "NIKE20"]),
+        ("Código promocional: ABC123", ["ABC123"]),
+        ("Frete grátis com cupom FRETE", []),
+        ("Somente hoje: SUPER50", []),
+        ("cupom 2024", []),
+    ],
+)
+def test_coupon_codes_come_only_from_coupon_lines(text, codes) -> None:
+    assert coupon_codes(text) == codes
+
+
+def test_localized_card_has_no_emoji_labels() -> None:
+    facts = {
+        "source_language": "pt-BR",
+        "offers": [
+            {
+                "category": "games",
+                "product_name": "Controle",
+                "current_price": "200",
+                "original_price": None,
+                "payment_terms": None,
+                "coupons": ["JOGO10"],
+                "seller": "Loja X",
+                "availability": None,
+                "deal_callout": None,
+                "highlights": [],
+                "link_ids": [],
+            }
+        ],
+    }
+    localized = {"offers": [{
+        "product_name": "Controle",
+        "availability": None,
+        "seller": "Loja X",
+        "deal_callout": None,
+        "payment_terms": None,
+        "highlights": [],
+    }]}
+
+    text, _ = render_localized_card(facts, localized, "Combina.", "pt-BR")
+
+    assert text.startswith("Controle\n")
+    assert "Cupom\nJOGO10" in text
+    assert "Loja: Loja X" in text
+    assert "Por que combinou\nCombina." in text
+    assert not any(ord(char) > 0x2FFF for char in text)

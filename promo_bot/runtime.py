@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from .config import AppConfig, env_secret, load_factory, validate_runtime_config
+from .cooling import CoolingTracker
 from .delivery import TelegramDeliveryWorker
 from .evaluator import RetryableEvaluationError
 from .gemini import GeminiRequestBroker, GeminiStructuredClient
@@ -64,6 +65,7 @@ class Service:
             corpus_limit=config.corpus_limit,
             retry_limit=config.retry_limit,
             retry_ttl_seconds=config.retry_ttl_seconds,
+            delivery_dedup_seconds=config.delivery_dedup_seconds,
             gemini_ledger_retention_days=int(
                 config.gemini["ledger_retention_days"]
             ),
@@ -187,10 +189,26 @@ class Service:
                 preference_provider=provider,
             )
 
+        cooling_window = max(
+            (
+                float(source.settings.get("cooling_window_seconds", 0))
+                for source in config.sources
+                if source.enabled
+            ),
+            default=0.0,
+        )
+        self.cooling_tracker = (
+            CoolingTracker(self.store, self.sink, window_seconds=cooling_window)
+            if cooling_window > 0 and hasattr(self.sink, "edit_card")
+            else None
+        )
         self.pipeline = MultiUserPromotionPipeline(
             store=self.store,
             pipeline_factory=pipeline_for,
             preference_store_factory=preference_store_for,
+            temperature_observer=(
+                self.cooling_tracker.observe if self.cooling_tracker is not None else None
+            ),
         )
         self.delivery_worker = TelegramDeliveryWorker(
             self.store, self.sink, presenter=self.presenter
@@ -214,6 +232,10 @@ class Service:
                 for parameter in parameters.values()
             ):
                 keyword_arguments["state_store"] = self.store
+            if "exceptional_temperature" in parameters:
+                keyword_arguments["exceptional_temperature"] = (
+                    config.exceptional_temperature
+                )
             self.sources.append(factory(item.settings, **keyword_arguments))
         self.media_resolver.set_telegram_sources(
             {source.name: source for source in self.sources if hasattr(source, "name")}
