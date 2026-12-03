@@ -82,18 +82,8 @@ CATEGORIES = (
     "services",
     "other",
 )
-CATEGORY_EMOJI = {
-    "electronics": "⚡",
-    "fashion": "👟",
-    "home": "🏠",
-    "beauty": "✨",
-    "grocery": "🛒",
-    "games": "🎮",
-    "books": "📚",
-    "travel": "✈️",
-    "services": "🔧",
-    "other": "🏷️",
-}
+# Post bodies longer than this are shown as a collapsed (expandable) quote.
+LONG_SOURCE_CHARS = 280
 SOURCE_LANGUAGES = ("pt-BR", "en", "es", "fr", "de", "it", "unknown")
 SAFE_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
 MAX_MEDIA_BYTES = 10 * 1024 * 1024
@@ -860,8 +850,6 @@ def render_localized_card(
         ):
             if index:
                 card.line()
-            emoji = CATEGORY_EMOJI[offer["category"]]
-            card.add(f"{emoji} ")
             card.line(((localized_offer["product_name"] or untitled, "bold"),))
             if availability and localized_offer["availability"]:
                 card.line(((localized_offer["availability"], None),))
@@ -902,18 +890,20 @@ def render_localized_card(
                     else "Apply at checkout"
                 )
                 card.line()
-                card.line(((f"🎟️ {coupon_label}", None),))
+                card.line(((coupon_label, "bold"),))
                 for coupon in offer["coupons"]:
                     card.line(((coupon, "code"),))
                 card.line(((coupon_instruction, None),))
             if seller and localized_offer["seller"]:
                 card.line()
-                card.line(((f"🏪 {localized_offer['seller']}", None),))
+                store_label = "Loja" if language == "pt-BR" else "Store"
+                card.line(((f"{store_label}: {localized_offer['seller']}", "italic"),))
             if highlights and localized_offer["highlights"]:
                 card.line()
                 for item in localized_offer["highlights"]:
                     card.line(((f"• {item}", None),))
         card.line()
+        card.line(((translate("promotion.reason", locale=language), "bold"),))
         card.line(((reason, "blockquote"),))
         return card
 
@@ -1336,7 +1326,7 @@ class PromotionPresenter:
                 original = f"{raw_title}\n\n{original}"
         else:
             title = raw_title or ("Promoção" if language == "pt-BR" else "Promotion")
-            original = f"🏷️ {title}"
+            original = title
             if promotion.price is not None and promotion.price > 0:
                 original += f"\n\n{_money(str(promotion.price), language)}"
         chunks = _chunks(original)
@@ -1413,13 +1403,14 @@ class PromotionPresenter:
             )
 
         card = _EntityBuilder()
-        card.add("🏷️ ")
         card.line(((title, "bold"),))
         if promotion.price is not None and promotion.price > 0:
             card.line(((_money(str(promotion.price), language), "bold"),))
         if source_text:
             card.line()
-            card.add(source_text)
+            # Long post bodies collapse so the card stays scannable in the chat.
+            long_text = len(source_text) > LONG_SOURCE_CHARS or source_text.count("\n") >= 6
+            card.add(source_text, "expandable_blockquote" if long_text else None)
         if safe_reason:
             card.line()
             card.line()
@@ -1431,7 +1422,6 @@ class PromotionPresenter:
         entities = tuple(card.entities)
         if len(rendered) > maximum:
             compact = _EntityBuilder()
-            compact.add("🏷️ ")
             compact.line(((title, "bold"),))
             if promotion.price is not None and promotion.price > 0:
                 compact.line(((_money(str(promotion.price), language), "bold"),))

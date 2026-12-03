@@ -115,14 +115,22 @@ async def test_grounded_research_is_appended_as_prose(tmp_path) -> None:
 
     [card] = await prepare_all(tmp_path, gemini)
 
-    assert card.followup_texts[-1] == (
-        "Bom negócio. Donos no Reddit elogiam a velocidade e a estabilidade.\n\n"
+    text = card.followup_texts[-1]
+    body = (
+        "Donos no Reddit elogiam a velocidade e a estabilidade.\n\n"
         "A queixa mais comum é o aquecimento sem dissipador.\n\n"
-        "R$ 299 está abaixo da média recente de R$ 340.\n\n"
-        "Fontes: reddit.com, rtings.com"
+        "R$ 299 está abaixo da média recente de R$ 340."
     )
-    [bold] = card.followup_entities[-1]
-    assert (bold.type, bold.offset, bold.length) == ("bold", 0, len("Bom negócio."))
+    assert text == f"Bom negócio.\n\n{body}\n\nFontes: reddit.com, rtings.com"
+    slices = [
+        (entity.type, text[entity.offset : entity.offset + entity.length])
+        for entity in card.followup_entities[-1]
+    ]
+    assert slices == [
+        ("bold", "Bom negócio."),
+        ("expandable_blockquote", body),
+        ("italic", "Fontes: reddit.com, rtings.com"),
+    ]
     body = gemini.bodies[0]
     assert body["tools"] == [{"google_search": {}}]
     assert "responseJsonSchema" in body["generationConfig"]
@@ -283,3 +291,23 @@ def test_research_sources_are_normalized(tmp_path) -> None:
         "price_only": [],
         "avoid": [],
     }
+
+
+def test_research_entities_use_utf16_offsets() -> None:
+    from promo_bot.research import render_research
+
+    text, entities = render_research(
+        {"headline": "Ótimo 😄 negócio.", "paragraphs": ["Bom 😄 SSD.", "Barato."]},
+        ["reddit.com"],
+        "en",
+    )
+    encoded = text.encode("utf-16-le")
+    slices = [
+        (e.type, encoded[e.offset * 2 : (e.offset + e.length) * 2].decode("utf-16-le"))
+        for e in entities
+    ]
+    assert slices == [
+        ("bold", "Ótimo 😄 negócio."),
+        ("expandable_blockquote", "Bom 😄 SSD.\n\nBarato."),
+        ("italic", "Sources: reddit.com"),
+    ]

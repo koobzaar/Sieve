@@ -422,7 +422,7 @@ async def test_sparse_source_fallback_keeps_title_price_and_offer_button(tmp_pat
         card = await presenter.prepare(store.due_deliveries()[0])
 
     assert card.fallback is True
-    assert card.text == "🏷️ Tênis Puma CC Park Vulc (Tam 35 ao 44)\n\nR$ 199,90"
+    assert card.text == "Tênis Puma CC Park Vulc (Tam 35 ao 44)\n\nR$ 199,90"
     assert card.button_text == "Ver oferta"
     assert card.button_url == "https://example.test/puma"
     store.close()
@@ -815,3 +815,68 @@ async def test_oversized_source_and_exact_content_cache_isolation(tmp_path) -> N
 
     assert promotion_content_hash(first) != promotion_content_hash(second)
     store.close()
+
+
+def test_deterministic_card_has_no_emoji_and_collapses_long_posts() -> None:
+    presenter = object.__new__(PromotionPresenter)
+    body = "\n".join(f"Linha {index} da oferta" for index in range(8))
+    card = presenter._deterministic(
+        Promotion(
+            id="hot",
+            source="pelando",
+            title="Monitor LG 27GR75Q",
+            text=body,
+            price=Decimal("999"),
+            temperature=412,
+        ),
+        "Combina com monitor.",
+        "pt-BR",
+        None,
+    )
+
+    assert card.text.startswith("Monitor LG 27GR75Q\nR$ 999,00\n\n")
+    assert "Pelando" not in card.text
+    slices = {
+        entity.type: _slice_utf16(card.text, entity.offset, entity.length)
+        for entity in card.entities
+    }
+    assert slices["expandable_blockquote"] == body
+    assert "Por que combinou\nCombina com monitor." in card.text
+    assert not any(ord(char) > 0x2FFF for char in card.text)
+
+
+def test_localized_card_has_no_emoji_labels() -> None:
+    facts = {
+        "source_language": "pt-BR",
+        "offers": [
+            {
+                "category": "games",
+                "product_name": "Controle",
+                "current_price": "200",
+                "original_price": None,
+                "payment_terms": None,
+                "coupons": ["JOGO10"],
+                "seller": "Loja X",
+                "availability": None,
+                "deal_callout": None,
+                "highlights": [],
+                "link_ids": [],
+            }
+        ],
+    }
+    localized = {"offers": [{
+        "product_name": "Controle",
+        "availability": None,
+        "seller": "Loja X",
+        "deal_callout": None,
+        "payment_terms": None,
+        "highlights": [],
+    }]}
+
+    text, _ = render_localized_card(facts, localized, "Combina.", "pt-BR")
+
+    assert text.startswith("Controle\n")
+    assert "Cupom\nJOGO10" in text
+    assert "Loja: Loja X" in text
+    assert "Por que combinou\nCombina." in text
+    assert not any(ord(char) > 0x2FFF for char in text)

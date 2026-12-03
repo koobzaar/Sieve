@@ -574,7 +574,8 @@ consume the limit, while queries and confirmations do not.
 Promotion notifications default to a still-image `sendPhoto` card and use `sendMessage` when no
 image is available. Sieve assembles the title, normalized Brazilian price, source description or
 publication comment, localized match reason, and captured offer URLs in application code. It uses
-explicit UTF-16 `bold` and `blockquote` entities instead of a Telegram parse mode, so hostile source
+explicit UTF-16 entities (`bold`, `italic`, `strikethrough`, `code`, `blockquote` and
+`expandable_blockquote`) instead of a Telegram parse mode, and no emoji, so hostile source
 markup stays literal and Gemini never writes notification text or links. Captions stay within
 Telegram's 1,024-character photo-caption limit, with a safe plain-text fallback when media or
 entity delivery fails.
@@ -592,17 +593,22 @@ menor preço histórico
 becomes a deterministic card for a user whose selected language is Brazilian Portuguese:
 
 ```text
-🏷️ Tênis Nike Court Lite 4 (38 a 44)
-R$ 308,00
+Tênis Nike Court Lite 4 (38 a 44)          (bold)
+R$ 308,00                                  (bold)
 
 De R$ 589 por R$ 308
 Use o Cupom: PRAMODA
 Loja Oficial Nike no ML
 menor preço histórico
 
+Por que combinou                           (bold)
 ▎Apareceu porque está no menor preço histórico.
 [Ver oferta]
 ```
+
+Post bodies longer than 280 characters or seven lines are shown as a collapsed quote that the
+reader can expand. The optional research report arrives as a second message: the verdict in bold,
+the report as a collapsed quote, and the sources in italics.
 
 Cards never expose source names, raw/internal match reasons, stages, poisoning verdicts, or Gemini
 metadata. Brands, model identifiers, coupon codes, seller names, and source offer URLs are preserved.

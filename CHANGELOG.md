@@ -21,6 +21,10 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- Promotion cards no longer use emoji (title, category, coupon, seller and "View deal" button).
+  Structure comes from Telegram entities instead: long post bodies and the research report are
+  collapsed quotes, the match reason has its localized heading on every card layout, and sources are
+  italic.
 - Gemini match reasons are now two to four sentences (matched interest, price versus your limit,
   caveats) and appear under the localized "Why it matched" heading; `evaluator.settings.max_output_tokens`
   defaults to 320.

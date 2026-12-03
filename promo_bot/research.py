@@ -221,12 +221,24 @@ def grounding_sources(
 def render_research(
     report: Mapping[str, Any], sources: Sequence[str], language: str
 ) -> tuple[str, tuple[TelegramEntity, ...]]:
-    """Render the model's headline in bold, then the prose and the grounded sources."""
+    """Render the headline in bold, the prose as a collapsed quote, then the sources.
+
+    The report can reach 1,500 characters, so it uses Telegram's expandable
+    blockquote: the chat shows the first lines and the reader taps to expand.
+    """
     headline = str(report["headline"])
-    paragraphs = list(report["paragraphs"])
-    label = translate("promotion.sources", locale=language)
-    text = "\n\n".join(
-        [f"{headline} {paragraphs[0]}", *paragraphs[1:], f"{label}: {', '.join(sources)}"]
+    body = "\n\n".join(report["paragraphs"])
+    footer = f"{translate('promotion.sources', locale=language)}: {', '.join(sources)}"
+    text = f"{headline}\n\n{body}\n\n{footer}"
+    head_len, body_len = _utf16_len(headline), _utf16_len(body)
+    body_start = head_len + 2
+    footer_start = body_start + body_len + 2
+    return text, (
+        TelegramEntity("bold", 0, head_len),
+        TelegramEntity("expandable_blockquote", body_start, body_len),
+        TelegramEntity("italic", footer_start, _utf16_len(footer)),
     )
-    bold = TelegramEntity("bold", 0, len(headline.encode("utf-16-le")) // 2)
-    return text, (bold,)
+
+
+def _utf16_len(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
