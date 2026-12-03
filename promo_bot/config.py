@@ -419,6 +419,8 @@ def load_config(path: str | Path) -> AppConfig:
         "extraction": (12_000, 900),
         "verification": (20_000, 700),
         "localization": (8_000, 500),
+        # Unused since the evaluator writes the reason in the user's language;
+        # still accepted so older configuration files keep loading.
         "reason": (1_000, 120),
         "research": (4_000, 1_024),
     }

@@ -21,6 +21,14 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- Cards never copy the raw post text. Gemini presentation (`gemini.presentation_enabled`,
+  `SIEVE_GEMINI_PRESENTATION_ENABLED`) is now on by default and turns the post into verified facts
+  (prices, coupons, seller); without it the card shows title, price, extracted coupon codes and
+  reason. The separate Gemini reason rewrite was removed: the evaluator already writes the reason in
+  the recipient's language.
+- Product research is part of the card message instead of a second message. Long cards are sent
+  as text with the public source image as a large link preview. Research results are cached per
+  user and shown with Google's Search Suggestions as links, following the grounding terms.
 - Promotion cards no longer use emoji (title, category, coupon, seller and "View deal" button).
   Structure comes from Telegram entities instead: long post bodies and the research report are
   collapsed quotes, the match reason has its localized heading on every card layout, and sources are

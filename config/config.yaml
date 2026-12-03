@@ -48,7 +48,9 @@ gemini:
   timeout_seconds: 20
   retries: 2
   thinking_level: minimal
-  presentation_enabled: false
+  # Gemini reorganizes each delivered post (prices, coupons, seller, highlights) into a
+  # clean card; on failure the card falls back to title, price, coupons and reason.
+  presentation_enabled: ${SIEVE_GEMINI_PRESENTATION_ENABLED:-true}
   # Grounded "is it worth it?" report for delivered deals. Needs a paid Gemini key:
   # Google Search grounding is not available on the free tier.
   research_enabled: ${SIEVE_GEMINI_RESEARCH_ENABLED:-false}
@@ -96,11 +98,6 @@ gemini:
       prompt_version: promotion-localization-prompt-v2
       max_input_chars: 8000
       max_output_tokens: 500
-    reason:
-      schema_version: promotion-reason-v1
-      prompt_version: promotion-reason-prompt-v1
-      max_input_chars: 1000
-      max_output_tokens: 120
     research:
       schema_version: promotion-research-v2
       prompt_version: promotion-research-prompt-v2

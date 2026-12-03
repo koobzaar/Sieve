@@ -197,14 +197,15 @@ def test_tracked_config_is_complete_safe_and_valid() -> None:
     assert example.state_media_path == "/state/media"
     assert raw["gemini"]["api_key_env"] == "GEMINI_API_KEY"
     assert raw["gemini"]["thinking_level"] == "minimal"
-    assert raw["gemini"]["presentation_enabled"] is False
+    assert raw["gemini"]["presentation_enabled"] == "${SIEVE_GEMINI_PRESENTATION_ENABLED:-true}"
+    assert example.gemini["presentation_enabled"] is True
     assert example.gemini["daily_cap"] == 400
     assert example.gemini["research_cap"] == 25
     assert example.delivery_dedup_seconds == 86_400
     assert all(
         raw["gemini"]["stages"][stage]["schema_version"]
         and raw["gemini"]["stages"][stage]["prompt_version"]
-        for stage in ("extraction", "verification", "localization", "reason")
+        for stage in ("extraction", "verification", "localization", "research")
     )
     assert "mode" not in raw["runtime"]
     assert all("mode" not in source for source in raw["sources"])

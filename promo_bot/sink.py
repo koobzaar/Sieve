@@ -188,13 +188,18 @@ class TelegramBotSink:
         text: str,
         entities: list[dict[str, Any]],
         markup: dict[str, Any] | None,
+        preview_url: str | None = None,
     ) -> None:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
             "entities": entities,
             "disable_notification": False,
-            "link_preview_options": {"is_disabled": True},
+            "link_preview_options": (
+                {"url": preview_url, "prefer_large_media": True, "show_above_text": True}
+                if preview_url
+                else {"is_disabled": True}
+            ),
         }
         if markup is not None:
             payload["reply_markup"] = markup
@@ -239,7 +244,9 @@ class TelegramBotSink:
                         raise
                     await self._send_card_text(chat_id, card.text, entities, main_markup)
         else:
-            await self._send_card_text(chat_id, card.text, entities, main_markup)
+            await self._send_card_text(
+                chat_id, card.text, entities, main_markup, card.preview_url
+            )
         for index, followup in enumerate(card.followup_texts):
             followup_entities = (
                 card.followup_entities[index]

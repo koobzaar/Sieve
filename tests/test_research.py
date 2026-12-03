@@ -8,12 +8,13 @@ import pytest
 
 from promo_bot.config import ConfigurationError, load_config
 from promo_bot.gemini import GeminiRequestBroker, GeminiStructuredClient
-from promo_bot.models import Promotion
+from promo_bot.models import MediaReference, Promotion
 from promo_bot.presentation import MediaResolver, PromotionPresenter
 from promo_bot.research import (
     DEFAULT_RESEARCH_SOURCES,
     ResearchUnavailable,
     research_prompt,
+    search_suggestions,
     validate_research,
 )
 from promo_bot.store import SQLiteStateStore
@@ -33,17 +34,31 @@ def report(**changes) -> dict:
     return value
 
 
-def gemini_response(value: dict, *, sources: list[str] | None = None) -> httpx.Response:
+SUGGESTION_HTML = (
+    '<style>.chip{}</style><div class="carousel">'
+    '<a class="chip" href="https://www.google.com/search?q=ssd+nv3+review&amp;client=app">'
+    "ssd nv3 review</a>"
+    '<a class="chip" href="https://evil.test/x">evil</a></div>'
+)
+
+
+def gemini_response(
+    value: dict, *, sources: list[str] | None = None, suggestions: bool = True
+) -> httpx.Response:
     candidate: dict = {
         "content": {"parts": [{"text": json.dumps(value, ensure_ascii=False)}]}
     }
     if sources is not None:
-        candidate["groundingMetadata"] = {
+        metadata: dict = {
             "groundingChunks": [
                 {"web": {"uri": f"https://redirect.test/{index}", "title": title}}
                 for index, title in enumerate(sources)
             ]
         }
+        if suggestions:
+            metadata["searchEntryPoint"] = {"renderedContent": SUGGESTION_HTML}
+            metadata["webSearchQueries"] = ["ssd nv3 review"]
+        candidate["groundingMetadata"] = metadata
     return httpx.Response(200, json={"candidates": [candidate]})
 
 
@@ -57,16 +72,17 @@ class Gemini:
         return self.response
 
 
-def enqueue(store: SQLiteStateStore, account, identifier: str, title: str) -> None:
+def enqueue(store: SQLiteStateStore, account, identifier: str, title: str, **fields) -> None:
     store.enqueue_delivery(
         account.id,
-        2,
+        account.telegram_chat_id,
         Promotion(
             id=identifier,
             source="telegram",
             title=title,
             price=Decimal("299"),
             url=f"https://shop.test/{identifier}",
+            **fields,
         ),
         "Combina com seu interesse em SSD. O preço está abaixo do seu teto.",
         language="pt-BR",
@@ -81,11 +97,24 @@ async def prepare_all(
     cap=25,
     titles=("SSD Kingston NV3 1TB",),
     sources=DEFAULT_RESEARCH_SOURCES,
+    users=1,
+    fields=None,
 ):
     store = SQLiteStateStore(tmp_path / "state.db", media_dir=tmp_path / "media")
-    account = store.bootstrap_admin(telegram_user_id=1, telegram_chat_id=2)
-    for index, title in enumerate(titles):
-        enqueue(store, account, str(index), title)
+    accounts = [store.bootstrap_admin(telegram_user_id=1, telegram_chat_id=2)]
+    for number in range(1, users):
+        token = store.create_invitation(accounts[0].id)
+        accounts.append(
+            store.redeem_invitation(
+                token,
+                telegram_user_id=10 + number,
+                telegram_chat_id=20 + number,
+                chat_type="private",
+            )
+        )
+    for account in accounts:
+        for index, title in enumerate(titles):
+            enqueue(store, account, str(index), title, **(fields or {}))
     cards = []
     async with httpx.AsyncClient(transport=httpx.MockTransport(gemini)) as http:
         broker = GeminiRequestBroker(store, {"rpm_cap": 60})
@@ -108,42 +137,87 @@ async def prepare_all(
     return cards
 
 
-async def test_grounded_research_is_appended_as_prose(tmp_path) -> None:
+def has_research(card) -> bool:
+    return "Fontes:" in card.text
+
+
+def entity_slices(card) -> list[tuple[str, str, str | None]]:
+    encoded = card.text.encode("utf-16-le")
+    return [
+        (
+            entity.type,
+            encoded[entity.offset * 2 : (entity.offset + entity.length) * 2].decode("utf-16-le"),
+            entity.url,
+        )
+        for entity in card.entities
+    ]
+
+
+async def test_grounded_research_is_part_of_the_same_message(tmp_path) -> None:
     gemini = Gemini(
         gemini_response(report(), sources=["reddit.com", "rtings.com", "reddit.com"])
     )
 
     [card] = await prepare_all(tmp_path, gemini)
 
-    text = card.followup_texts[-1]
     body = (
         "Donos no Reddit elogiam a velocidade e a estabilidade.\n\n"
         "A queixa mais comum é o aquecimento sem dissipador.\n\n"
         "R$ 299 está abaixo da média recente de R$ 340."
     )
-    assert text == f"Bom negócio.\n\n{body}\n\nFontes: reddit.com, rtings.com"
-    slices = [
-        (entity.type, text[entity.offset : entity.offset + entity.length])
-        for entity in card.followup_entities[-1]
-    ]
-    assert slices == [
-        ("bold", "Bom negócio."),
-        ("expandable_blockquote", body),
-        ("italic", "Fontes: reddit.com, rtings.com"),
-    ]
-    body = gemini.bodies[0]
-    assert body["tools"] == [{"google_search": {}}]
-    assert "responseJsonSchema" in body["generationConfig"]
-    prompt = body["contents"][0]["parts"][0]["text"]
+    assert card.followup_texts == ()
+    assert card.text.endswith(
+        "Por que combinou\nCombina com seu interesse em SSD. O preço está abaixo do seu teto."
+        f"\n\nBom negócio.\n\n{body}\n\nFontes: reddit.com, rtings.com"
+        "\nPesquisas no Google: ssd nv3 review"
+    )
+    slices = entity_slices(card)
+    assert ("bold", "Bom negócio.", None) in slices
+    assert ("expandable_blockquote", body, None) in slices
+    assert ("italic", "Fontes: reddit.com, rtings.com", None) in slices
+    assert (
+        "text_link",
+        "ssd nv3 review",
+        "https://www.google.com/search?q=ssd+nv3+review&client=app",
+    ) in slices
+    request = gemini.bodies[0]
+    assert request["tools"] == [{"google_search": {}}]
+    assert "responseJsonSchema" in request["generationConfig"]
+    prompt = request["contents"][0]["parts"][0]["text"]
     assert "SSD Kingston NV3 1TB" in prompt
     assert "Write headline and report in Brazilian Portuguese." in prompt
+
+
+async def test_long_research_turns_a_photo_card_into_text_with_image_preview(tmp_path) -> None:
+    image = tmp_path / "media" / "ssd.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 32)
+    long_report = report(report="Texto longo. " * 80)
+    gemini = Gemini(gemini_response(long_report, sources=["reddit.com"]))
+
+    [card] = await prepare_all(
+        tmp_path,
+        gemini,
+        fields={
+            "media": MediaReference(
+                kind="local",
+                path=str(image),
+                mime_type="image/png",
+                url="https://img.test/ssd.png",
+            )
+        },
+    )
+
+    assert has_research(card)
+    assert card.media_path is None
+    assert card.preview_url == "https://img.test/ssd.png"
 
 
 async def test_match_reason_is_shown_with_a_heading(tmp_path) -> None:
     [card] = await prepare_all(tmp_path, Gemini(httpx.Response(503)), enabled=False)
 
     assert "Por que combinou\nCombina com seu interesse em SSD." in card.text
-    assert card.followup_texts == ()
+    assert not has_research(card)
 
 
 def test_prompt_lists_configured_sources_and_price_only_sites() -> None:
@@ -173,19 +247,23 @@ async def test_avoided_sources_are_dropped_and_unsourced_reports_hidden(tmp_path
     [kept] = await prepare_all(tmp_path / "a", partly, sources=sources)
     [hidden] = await prepare_all(tmp_path / "b", only_avoided, sources=sources)
 
-    assert kept.followup_texts[-1].endswith("Fontes: reddit.com")
-    assert hidden.followup_texts == ()
+    assert "Fontes: reddit.com\n" in kept.text
+    assert not has_research(hidden)
 
 
-async def test_research_is_cached_per_product_and_price(tmp_path) -> None:
-    gemini = Gemini(gemini_response(report(), sources=["zoom.com.br"]))
+async def test_research_is_cached_per_user_product_and_price(tmp_path) -> None:
+    gemini = Gemini(gemini_response(report(), sources=["reddit.com"]))
 
     cards = await prepare_all(
-        tmp_path, gemini, titles=("SSD Kingston NV3 1TB", "SSD  kingston nv3 1TB")
+        tmp_path,
+        gemini,
+        titles=("SSD Kingston NV3 1TB", "SSD  kingston nv3 1TB"),
+        users=2,
     )
 
-    assert len(gemini.bodies) == 1
-    assert cards[0].followup_texts == cards[1].followup_texts
+    # One request per user: grounded results are never shown to another user.
+    assert len(gemini.bodies) == 2
+    assert all(has_research(card) for card in cards)
 
 
 @pytest.mark.parametrize(
@@ -193,6 +271,7 @@ async def test_research_is_cached_per_product_and_price(tmp_path) -> None:
     [
         gemini_response(report()),
         gemini_response(report(), sources=[]),
+        gemini_response(report(), sources=["reddit.com"], suggestions=False),
         gemini_response(report(product_identified=False), sources=["zoom.com.br"]),
         gemini_response(report(report="Veja https://evil.test"), sources=["x"]),
         gemini_response(report(headline="**Compre**"), sources=["x"]),
@@ -203,7 +282,7 @@ async def test_research_is_cached_per_product_and_price(tmp_path) -> None:
 async def test_unusable_research_never_blocks_the_card(tmp_path, response) -> None:
     [card] = await prepare_all(tmp_path, Gemini(response))
 
-    assert card.followup_texts == ()
+    assert not has_research(card)
     assert "Combina com seu interesse em SSD." in card.text
 
 
@@ -215,7 +294,7 @@ async def test_research_respects_its_daily_cap(tmp_path) -> None:
     )
 
     assert len(gemini.bodies) == 1
-    assert cards[0].followup_texts and cards[1].followup_texts == ()
+    assert has_research(cards[0]) and not has_research(cards[1])
 
 
 async def test_disabled_research_makes_no_request(tmp_path) -> None:
@@ -224,7 +303,26 @@ async def test_disabled_research_makes_no_request(tmp_path) -> None:
     [card] = await prepare_all(tmp_path, gemini, enabled=False)
 
     assert gemini.bodies == []
-    assert card.followup_texts == ()
+    assert not has_research(card)
+
+
+def test_search_suggestions_keep_only_google_links_and_fall_back_to_queries() -> None:
+    payload = json.loads(gemini_response(report(), sources=["x"]).content)
+    assert search_suggestions(payload) == [
+        {
+            "text": "ssd nv3 review",
+            "url": "https://www.google.com/search?q=ssd+nv3+review&client=app",
+        }
+    ]
+    metadata = payload["candidates"][0]["groundingMetadata"]
+    metadata["searchEntryPoint"] = {"renderedContent": "<div>no links</div>"}
+    metadata["webSearchQueries"] = [f"query {index}" for index in range(7)]
+    fallback = search_suggestions(payload)
+    assert len(fallback) == 5
+    assert fallback[0] == {
+        "text": "query 0",
+        "url": "https://www.google.com/search?q=query+0",
+    }
 
 
 def test_research_validation_rejects_bad_headlines_and_fields() -> None:
@@ -299,6 +397,7 @@ def test_research_entities_use_utf16_offsets() -> None:
     text, entities = render_research(
         {"headline": "Ótimo 😄 negócio.", "paragraphs": ["Bom 😄 SSD.", "Barato."]},
         ["reddit.com"],
+        [{"text": "ssd 😄", "url": "https://www.google.com/search?q=ssd"}],
         "en",
     )
     encoded = text.encode("utf-16-le")
@@ -310,4 +409,6 @@ def test_research_entities_use_utf16_offsets() -> None:
         ("bold", "Ótimo 😄 negócio."),
         ("expandable_blockquote", "Bom 😄 SSD.\n\nBarato."),
         ("italic", "Sources: reddit.com"),
+        ("text_link", "ssd 😄"),
     ]
+    assert entities[-1].url == "https://www.google.com/search?q=ssd"

@@ -110,6 +110,7 @@
 "promotion.source": "Fonte"
 "promotion.temperature": "Temperatura"
 "promotion.reason": "Por que combinou"
+"promotion.search_suggestions": "Pesquisas no Google"
 "promotion.sources": "Fontes"
 "alert.title": "Alerta do Sieve"
 "alert.database_failure": "A verificação do banco de dados falhou ({error_type})."

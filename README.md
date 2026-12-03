@@ -133,10 +133,10 @@ flowchart TD
 | **BM25**               | Weighted Okapi BM25 (`k1=1.2`, `b=0.75`) with lower `2.0` and experimental upper `7.0` routing thresholds. Importance `0–100` maps to `0.5×–1.5×`. BM25 fails open to Gemini during cold start and alias rebuilds. |
 | **Interest admission** | Gemini is called only after an alias-aware structured-interest match. At most five matching interests, applicable context, and aliases are sent in a 2,500-character context; unrelated profile content and enforced exclusions/rules are omitted. |
 | **Gemini evaluation**  | Optional structured decision before acceptance, minimal thinking, serialized requests, persisted Pacific-day/stage budgets, and at most two actual attempts for transport/5xx failures. A 429 is never retried immediately. |
-| **Presentation** | Deterministic by default from normalized promotion data, including enriched Pelando price/comment data. Telegram entities keep untrusted markup plain; the original safe fallback remains available. |
+| **Presentation** | Gemini extracts and verifies the offer facts (prices, coupons, seller, payment terms) and code renders them as a clean card; the raw post text is never copied. Without Gemini, the card shows title, price, coupon codes and reason. Telegram entities keep untrusted markup plain. |
 | **Delivery**           | Per-user persistent outbox with restart recovery, still-image cards, bounded retries, visible permanent failures, and safe original-content fallback. Delivery is at least once, so an ambiguous timeout may rarely duplicate a notification rather than lose it. |
 
-Gemini promotion evaluation is optional and presentation is deterministic by default. When
+Gemini promotion evaluation is optional and Gemini presentation is on by default. When
 `pipeline.gemini_evaluation_enabled` is `false`, natural-language preference messages can still
 use Gemini, but promotion decisions remain deterministic.
 Only proven exceptional deals and candidates above the configured BM25 auto-forward threshold
@@ -164,33 +164,37 @@ Gemini request.
 
 ### Deterministic card pipeline
 
-Accepted promotions are rendered without Gemini. Sieve uses the normalized title and price, retains
-source text such as Pelando's publication comment, and creates buttons only from captured HTTP(S)
-URLs. Untrusted angle-bracket markup stays literal because Telegram formatting is expressed through
-explicit UTF-16 entities rather than a parsing mode.
+Source posts are usually messy, so their text is never copied into the card. With
+`gemini.presentation_enabled` (`SIEVE_GEMINI_PRESENTATION_ENABLED`, on by default), Gemini extracts
+the offer facts with evidence from the post, a second request verifies them, and a third localizes
+them; code then renders product, prices, discount, coupons, seller and highlights. Extraction is
+cached per post and localization per language, so a deal costs up to three requests however many
+users receive it. When presentation is off, the budget is spent, or a check fails, the card shows
+the title, price, coupon codes found on lines that mention a coupon, and the reason. Buttons are
+created only from captured HTTP(S) URLs. Untrusted angle-bracket markup stays literal because
+Telegram formatting is expressed through explicit UTF-16 entities rather than a parsing mode.
 
 Still images are resolved only after acceptance, validated, bounded to 10 MB, reference-counted
 under `/state/media`, and removed after every delivery finishes. If media resolution or a definite
-Telegram photo send fails, the same card is delivered as safe text. Oversized captions become a
-minimal caption plus bounded plain-text follow-ups.
-
-Optional Gemini presentation remains available behind `gemini.presentation_enabled`, but is off in
-the production configuration. Each enabled stage performs one validated logical request and falls
-back immediately on invalid output.
+Telegram photo send fails, the same card is delivered as safe text. Each Gemini presentation stage
+performs one validated logical request and falls back immediately on invalid output.
 
 When Gemini forwards a deal, the card explains why under **Why it matched**: the matched interest,
 how the price compares with your limit, and any caveat, in two to four sentences.
 
 ### Product research
 
-With `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), every delivered deal is followed by
-a short research report in the recipient's language: a bold one-sentence verdict written by Gemini,
-then two to four paragraphs (up to 1,500 characters) on quality and reliability according to
-reviewers and owners, common complaints, and how the price compares with recent prices, followed by
-the sources used. Gemini researches with the Google
-Search tool and the report is shown only when the answer is grounded in at least one source;
-otherwise the card is sent without it. Research runs only after acceptance, is cached per product
-and price for all users, and is limited to `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) requests per Pacific day (25
+With `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), every delivered deal includes a
+research report in the recipient's language, in the same message: a bold one-sentence verdict
+written by Gemini, then two to four paragraphs (up to 1,500 characters, collapsed until tapped) on
+quality and reliability according to reviewers and owners, common complaints, and how the price
+compares with recent prices, followed by the sources used and Google's Search Suggestions. A photo
+caption holds only 1,024 characters, so a card with research is sent as text, with a public source
+image (Pelando) shown as a large link preview above it; Telegram photos without a public URL are
+then omitted. Gemini researches with the Google
+Search tool and the report is shown only when the answer is grounded in at least one source and
+comes with Search Suggestions; otherwise the card is sent without it. Research runs only after
+acceptance, is cached per user, product and price, and is limited to `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) requests per Pacific day (25
 by default, counted inside `daily_cap`, set with `SIEVE_GEMINI_DAILY_CAP`). Set
 `SIEVE_GEMINI_RESEARCH_ENABLED=false` to turn research off.
 
@@ -201,6 +205,13 @@ domains (Zoom and Buscapé by default) may be used to check prices but not to ju
 `avoid` lists domains never to use. The Gemini API cannot restrict Google Search to specific sites,
 so preferences are instructions in the prompt; avoided domains are also removed from the shown
 sources, and a report left without any other source is not sent.
+
+Google's terms for grounded results require showing their Search Suggestions with them, unmodified,
+only to the user who received the result, and restrict caching. Telegram cannot render Google's
+suggestion widget, so Sieve shows each suggestion as a text link to the same Google Search page,
+never reuses a report for another user, and never edits the report text. The terms do not address
+chat apps, so this is a good-faith adaptation rather than a guarantee; leave research off if that
+is not acceptable for your deployment.
 
 Google Search grounding needs a **paid** Gemini API key; it is not available on the free tier. On
 Gemini 3 and newer models, Google bills each search query the model runs: 5,000 queries per month
@@ -319,8 +330,8 @@ GEMINI_API_KEY=
 Common settings are in `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
 `SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
-`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`, `SIEVE_GEMINI_RESEARCH_CAP`,
-`SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` and `SIEVE_LOG_LEVEL`.
+`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_PRESENTATION_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED`,
+`SIEVE_GEMINI_RESEARCH_CAP`, `SIEVE_GEMINI_DAILY_CAP`, `SIEVE_DELIVERY_DEDUP_SECONDS` and `SIEVE_LOG_LEVEL`.
 Advanced limits, initial aliases/rules and optional initial Telegram `chat_ids` stay in
 `config/config.yaml`. Use the bot to add your product interests after startup.
 Without environment overrides, the tracked YAML keeps sources and preferences disabled.
@@ -572,13 +583,12 @@ Gemini-backed mutations are limited persistently to five per minute and twenty p
 consume the limit, while queries and confirmations do not.
 
 Promotion notifications default to a still-image `sendPhoto` card and use `sendMessage` when no
-image is available. Sieve assembles the title, normalized Brazilian price, source description or
-publication comment, localized match reason, and captured offer URLs in application code. It uses
-explicit UTF-16 entities (`bold`, `italic`, `strikethrough`, `code`, `blockquote` and
-`expandable_blockquote`) instead of a Telegram parse mode, and no emoji, so hostile source
-markup stays literal and Gemini never writes notification text or links. Captions stay within
-Telegram's 1,024-character photo-caption limit, with a safe plain-text fallback when media or
-entity delivery fails.
+image is available or the text exceeds the 1,024-character caption limit. Gemini only extracts and
+verifies facts; application code assembles the card from them, the localized match reason and the
+captured offer URLs. It uses explicit UTF-16 entities (`bold`, `italic`, `strikethrough`, `code`,
+`blockquote`, `expandable_blockquote` and `text_link` for Google Search Suggestions) instead of a
+Telegram parse mode, and no emoji, so hostile source markup stays literal and Gemini never writes
+links. A safe plain-text fallback is used when media or entity delivery fails.
 
 For example, this source promotion:
 
@@ -590,25 +600,29 @@ Loja Oficial Nike no ML
 menor preço histórico
 ```
 
-becomes a deterministic card for a user whose selected language is Brazilian Portuguese:
+becomes this card for a user whose selected language is Brazilian Portuguese:
 
 ```text
-Tênis Nike Court Lite 4 (38 a 44)          (bold)
-R$ 308,00                                  (bold)
+Tênis Nike Court Lite 4                    (bold)
+Tamanhos 38 a 44
 
-De R$ 589 por R$ 308
-Use o Cupom: PRAMODA
-Loja Oficial Nike no ML
-menor preço histórico
+R$ 308,00   R$ 589,00                      (bold, strikethrough)
+48% OFF · Menor preço histórico
+
+Cupom                                      (bold)
+PRAMODA                                    (code)
+Aplique no carrinho
+
+Loja: Loja Oficial Nike no ML              (italic)
 
 Por que combinou                           (bold)
-▎Apareceu porque está no menor preço histórico.
+▎Combina com seu interesse em tênis Nike; R$ 308 está abaixo do seu teto de R$ 400.
 [Ver oferta]
 ```
 
-Post bodies longer than 280 characters or seven lines are shown as a collapsed quote that the
-reader can expand. The optional research report arrives as a second message: the verdict in bold,
-the report as a collapsed quote, and the sources in italics.
+Without Gemini presentation the same post becomes title, price, the `PRAMODA` coupon and the reason.
+With research enabled, the report follows in the same message: the verdict in bold, the report as a
+collapsed quote, the sources in italics and Google's Search Suggestions as links.
 
 Cards never expose source names, raw/internal match reasons, stages, poisoning verdicts, or Gemini
 metadata. Brands, model identifiers, coupon codes, seller names, and source offer URLs are preserved.

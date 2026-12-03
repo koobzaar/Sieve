@@ -287,3 +287,32 @@ async def test_sink_sends_follow_up_entities_and_button_on_last_message() -> Non
     assert "reply_markup" not in bodies[0]
     assert bodies[1]["entities"] == [{"type": "bold", "offset": 0, "length": 10}]
     assert "reply_markup" in bodies[1]
+
+
+async def test_sink_shows_image_as_large_link_preview_for_text_cards() -> None:
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True, "result": {}})
+
+    card = PreparedTelegramCard(
+        text="SSD\n\nGood deal.",
+        entities=(TelegramEntity("text_link", 0, 3, "https://www.google.com/search?q=ssd"),),
+        button_text="View deal",
+        button_url="https://x.test/p",
+        preview_url="https://img.test/ssd.png",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        sink = TelegramBotSink(token="token", chat_id="42", client=client)
+        await sink.send_card(42, card)
+
+    [body] = bodies
+    assert body["link_preview_options"] == {
+        "url": "https://img.test/ssd.png",
+        "prefer_large_media": True,
+        "show_above_text": True,
+    }
+    assert body["entities"] == [
+        {"type": "text_link", "offset": 0, "length": 3, "url": "https://www.google.com/search?q=ssd"}
+    ]

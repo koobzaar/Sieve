@@ -9,10 +9,12 @@ sources are requested in the prompt, while avoided sources are enforced here.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+from urllib.parse import quote_plus, urlsplit
 
 from .models import Promotion, TelegramEntity
 from .translation import translate
@@ -22,6 +24,8 @@ RESEARCH_PROMPT_VERSION = "promotion-research-prompt-v2"
 RESEARCH_EVENT = "promotion_research"
 GOOGLE_SEARCH_TOOL = {"google_search": {}}
 MAX_SOURCES = 4
+# Google's terms cap the Search Suggestions shown with a grounded result at five.
+MAX_SUGGESTIONS = 5
 MAX_REPORT_CHARS = 1_500
 MAX_PARAGRAPHS = 4
 
@@ -218,13 +222,63 @@ def grounding_sources(
     return titles
 
 
+_ANCHOR = re.compile(r"<a\b[^>]*\bhref=\"([^\"]+)\"[^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL)
+
+
+def _google_url(value: str) -> str | None:
+    parts = urlsplit(value)
+    host = (parts.hostname or "").casefold()
+    if parts.scheme == "https" and (host == "google.com" or host.endswith(".google.com")):
+        return value if len(value) <= 2_000 else None
+    return None
+
+
+def search_suggestions(payload: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Return Google's Search Suggestions for a grounded answer as text and links.
+
+    Telegram cannot render the HTML widget Google returns, so each suggestion
+    chip becomes a text link to the same Google Search page. When the widget
+    has no usable link, the model's search queries link to Google Search.
+    """
+    try:
+        metadata = payload["candidates"][0]["groundingMetadata"]
+    except (KeyError, IndexError, TypeError):
+        return []
+    if not isinstance(metadata, dict):
+        return []
+    suggestions: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(text: str, url: str | None) -> None:
+        cleaned = _clean_line(re.sub(r"<[^>]*>", " ", html.unescape(text)))[:80]
+        if cleaned and url and cleaned.casefold() not in seen:
+            seen.add(cleaned.casefold())
+            suggestions.append({"text": cleaned, "url": url})
+
+    entry = metadata.get("searchEntryPoint")
+    rendered = entry.get("renderedContent") if isinstance(entry, dict) else None
+    if isinstance(rendered, str):
+        for href, text in _ANCHOR.findall(rendered[:50_000]):
+            add(text, _google_url(html.unescape(href)))
+    if not suggestions:
+        queries = metadata.get("webSearchQueries")
+        for query in queries if isinstance(queries, list) else []:
+            if isinstance(query, str):
+                add(query, "https://www.google.com/search?q=" + quote_plus(query[:200]))
+    return suggestions[:MAX_SUGGESTIONS]
+
+
 def render_research(
-    report: Mapping[str, Any], sources: Sequence[str], language: str
+    report: Mapping[str, Any],
+    sources: Sequence[str],
+    suggestions: Sequence[Mapping[str, str]],
+    language: str,
 ) -> tuple[str, tuple[TelegramEntity, ...]]:
-    """Render the headline in bold, the prose as a collapsed quote, then the sources.
+    """Render the research block: headline, collapsed report, sources, suggestions.
 
     The report can reach 1,500 characters, so it uses Telegram's expandable
     blockquote: the chat shows the first lines and the reader taps to expand.
+    Google's Search Suggestions follow the report as links to Google Search.
     """
     headline = str(report["headline"])
     body = "\n\n".join(report["paragraphs"])
@@ -233,11 +287,26 @@ def render_research(
     head_len, body_len = _utf16_len(headline), _utf16_len(body)
     body_start = head_len + 2
     footer_start = body_start + body_len + 2
-    return text, (
+    entities = [
         TelegramEntity("bold", 0, head_len),
         TelegramEntity("expandable_blockquote", body_start, body_len),
         TelegramEntity("italic", footer_start, _utf16_len(footer)),
-    )
+    ]
+    if suggestions:
+        text += f"\n{translate('promotion.search_suggestions', locale=language)}: "
+        for index, suggestion in enumerate(suggestions):
+            if index:
+                text += " · "
+            entities.append(
+                TelegramEntity(
+                    "text_link",
+                    _utf16_len(text),
+                    _utf16_len(suggestion["text"]),
+                    suggestion["url"],
+                )
+            )
+            text += suggestion["text"]
+    return text, tuple(entities)
 
 
 def _utf16_len(value: str) -> int:
