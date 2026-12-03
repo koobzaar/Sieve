@@ -8,9 +8,9 @@ All notable changes to Sieve are documented here.
 
 - Per-user delivery history (`state.delivery_dedup_seconds`, 24 hours by default): a deal already
   sent to a user is not announced again, or sent to Gemini, unless its price dropped.
-- Pelando watch window (`settle_seconds`, `SIEVE_PELANDO_SETTLE_SECONDS`, 600 by default): new
-  deals wait for their community temperature to develop, hot deals skip the wait, and a deal that
-  becomes hot after evaluation is re-checked once for users who opted into exceptional offers.
+- Pelando temperature watch: a deal that becomes hot after evaluation is re-checked once for users
+  who opted into exceptional offers. An optional `settle_seconds` delay
+  (`SIEVE_PELANDO_SETTLE_SECONDS`, 0 by default) can hold new deals before evaluation.
 
 ### Changed
 

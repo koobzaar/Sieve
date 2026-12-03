@@ -119,7 +119,8 @@ sources:
       interval_seconds: 120
       timeout_seconds: 20
       user_agent: sieve/1.1.0-beta.2 (+private-use)
-      # Hold new deals so their community temperature can develop; hot deals skip the wait.
-      settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-600}
+      # Optional delay before evaluating new deals; 0 evaluates immediately. Deals that
+      # heat up later are re-checked for exceptional offers either way.
+      settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-0}
       watch_limit: 1000
       watch_ttl_seconds: 21600

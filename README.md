@@ -364,13 +364,13 @@ All sources are disabled in the tracked configuration. Enable only the adapters 
 | Telegram groups/channels | Any groups or channels accessible to your Telegram user account | Disabled | Telethon API credentials and a persisted user session; optional bootstrap `chat_ids` |
 | [Pelando `/recentes`](https://www.pelando.com.br/recentes) | Brazil-focused deal website | Disabled | No account; optional polling interval, timeout, and user agent |
 
-Pelando deals are watched before evaluation. A new deal waits `settle_seconds` (default 600,
-`SIEVE_PELANDO_SETTLE_SECONDS`) so its community temperature can develop; a deal that already
-reaches `pipeline.exceptional_temperature` is released immediately. Deals already evaluated are not
-re-emitted on every poll. If an evaluated deal later becomes hot while still in the feed, it is
-re-checked once, only for users who enabled exceptional offers, and never re-sent to anyone who
-already received it. Watch state is in memory, bounded by `watch_limit` and `watch_ttl_seconds`;
-after a restart, deals still visible in the feed settle again and replays are discarded.
+Pelando deals are evaluated as soon as they appear, and deals already evaluated are not re-emitted
+on every poll. If an evaluated deal later reaches `pipeline.exceptional_temperature` while still in
+the feed, it is re-checked once, only for users who enabled exceptional offers, and never re-sent to
+anyone who already received it. Optionally, `settle_seconds` (`SIEVE_PELANDO_SETTLE_SECONDS`,
+default 0) holds new deals before evaluation so their temperature can develop; deals that are
+already hot skip the wait. Watch state is in memory, bounded by `watch_limit` and
+`watch_ttl_seconds`; after a restart, replays of deals still in the feed are discarded.
 
 Enable or disable each source independently in `config/config.yaml`:
 

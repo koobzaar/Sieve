@@ -433,14 +433,14 @@ Todas as fontes começam desativadas no modelo copiado. Ative apenas os adaptado
 | Grupos/canais do Telegram | Qualquer grupo ou canal acessível à conta de usuário | Desativada | Credenciais do Telethon e sessão persistida; `chat_ids` de bootstrap opcionais |
 | [Pelando `/recentes`](https://www.pelando.com.br/recentes) | Site de promoções voltado ao Brasil | Desativada | Sem conta; intervalo, timeout e user agent são opcionais |
 
-As ofertas do Pelando ficam em observação antes da avaliação. Uma oferta nova espera
-`settle_seconds` (padrão 600, `SIEVE_PELANDO_SETTLE_SECONDS`) para a temperatura da comunidade se
-formar; uma oferta que já atinge `pipeline.exceptional_temperature` é liberada na hora. Ofertas já
-avaliadas não são reemitidas a cada consulta. Se uma oferta avaliada esquentar depois, enquanto
-ainda estiver no feed, ela é reavaliada uma única vez, apenas para quem ativou ofertas
-excepcionais, e nunca é reenviada a quem já a recebeu. O estado de observação fica em memória,
-limitado por `watch_limit` e `watch_ttl_seconds`; após reiniciar, as ofertas ainda visíveis no
-feed esperam de novo e replays são descartados.
+As ofertas do Pelando são avaliadas assim que aparecem, e ofertas já avaliadas não são reemitidas
+a cada consulta. Se uma oferta avaliada atingir `pipeline.exceptional_temperature` depois,
+enquanto ainda estiver no feed, ela é reavaliada uma única vez, apenas para quem ativou ofertas
+excepcionais, e nunca é reenviada a quem já a recebeu. Opcionalmente, `settle_seconds`
+(`SIEVE_PELANDO_SETTLE_SECONDS`, padrão 0) segura ofertas novas antes da avaliação para a
+temperatura se formar; ofertas que já chegam quentes não esperam. O estado de observação fica em
+memória, limitado por `watch_limit` e `watch_ttl_seconds`; após reiniciar, replays de ofertas ainda
+visíveis no feed são descartados.
 
 Ative ou desative cada fonte separadamente em `config/config.yaml`:
 
