@@ -178,6 +178,24 @@ Optional Gemini presentation remains available behind `gemini.presentation_enabl
 the production configuration. Each enabled stage performs one validated logical request and falls
 back immediately on invalid output.
 
+When Gemini forwards a deal, the card explains why under **Why you got this**: the matched interest,
+how the price compares with your limit, and any caveat, in two to four sentences.
+
+### Product research
+
+With `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), every delivered deal is followed by
+an **Is it worth it?** message: a verdict, a quality summary, how the offer price compares with recent
+prices, the recent price range, pros, cons and the sources used. Gemini researches with the Google
+Search tool and the report is shown only when the answer is grounded in at least one source;
+otherwise the card is sent without it. Research runs only after acceptance, is cached per product
+and price for all users, and is limited to `gemini.research_cap` requests per Pacific day (25 by
+default, counted inside `daily_cap`).
+
+Google Search grounding needs a **paid** Gemini API key; it is not available on the free tier. On
+Gemini 3 and newer models, Google bills each search query the model runs: 5,000 queries per month
+are free, then US$ 14 per 1,000, with a cap of 1,500 per day (pricing checked on 2026-12-03). One
+report may run several queries.
+
 ### The math
 
 For query term `t` and promotion document `d`, Sieve uses weighted Okapi BM25:
@@ -290,7 +308,7 @@ GEMINI_API_KEY=
 Common settings are in `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
 `SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
-`SIEVE_PREFERENCES_ENABLED` and `SIEVE_LOG_LEVEL`.
+`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED` and `SIEVE_LOG_LEVEL`.
 Advanced limits, initial aliases/rules and optional initial Telegram `chat_ids` stay in
 `config/config.yaml`. Use the bot to add your product interests after startup.
 Without environment overrides, the tracked YAML keeps sources and preferences disabled.

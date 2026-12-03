@@ -6,7 +6,7 @@ import logging
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time as datetime_time, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -17,6 +17,8 @@ import httpx
 
 
 logger = logging.getLogger(__name__)
+
+ResponseObserver = Callable[[Mapping[str, Any]], None]
 
 
 class GeminiError(RuntimeError):
@@ -343,6 +345,7 @@ class GeminiStructuredClient:
         thinking_level: str | None = "minimal",
         system_instruction: str | None = None,
         strict_json_schema: bool = False,
+        tools: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         generation: dict[str, Any] = {
             "temperature": temperature,
@@ -360,6 +363,8 @@ class GeminiStructuredClient:
         }
         if system_instruction is not None:
             body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        if tools:
+            body["tools"] = [dict(tool) for tool in tools]
         return body
 
     @staticmethod
@@ -605,6 +610,7 @@ class GeminiStructuredClient:
         *,
         event_name: str = "gemini_structured_request",
         schema_version: str | None = None,
+        response_observer: ResponseObserver | None = None,
     ) -> dict[str, Any]:
         async with self._coordinator.lock:
             await self._wait_for_cooldown()
@@ -683,6 +689,8 @@ class GeminiStructuredClient:
                                 "total_tokens": usage.get("totalTokenCount"),
                             },
                         )
+                        if response_observer is not None:
+                            response_observer(response_payload)
                         return parsed
                 except RetryableGeminiError as exc:
                     if exc.retry_after_seconds is not None:
@@ -713,6 +721,7 @@ class GeminiStructuredClient:
         *,
         event_name: str,
         schema_version: str | None,
+        response_observer: ResponseObserver | None = None,
     ) -> dict[str, Any]:
         assert self.broker is not None
         last_error = "Gemini request failed"
@@ -897,6 +906,8 @@ class GeminiStructuredClient:
                         "total_tokens": usage.get("totalTokenCount"),
                     },
                 )
+                if response_observer is not None:
+                    response_observer(response_payload)
                 return parsed
         raise RetryableGeminiError(last_error, **last_details)
 
@@ -906,17 +917,21 @@ class GeminiStructuredClient:
         *,
         event_name: str = "gemini_structured_request",
         schema_version: str | None = None,
+        response_observer: ResponseObserver | None = None,
     ) -> dict[str, Any]:
+        """Return the parsed JSON answer; ``response_observer`` sees the raw payload."""
         if self.broker is None:
             return await self._request_json_legacy(
                 body,
                 event_name=event_name,
                 schema_version=schema_version,
+                response_observer=response_observer,
             )
         return await self._request_json_brokered(
             body,
             event_name=event_name,
             schema_version=schema_version,
+            response_observer=response_observer,
         )
 
     async def generate_json(
@@ -931,6 +946,8 @@ class GeminiStructuredClient:
         system_instruction: str | None = None,
         schema_version: str | None = None,
         strict_json_schema: bool = False,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        response_observer: ResponseObserver | None = None,
     ) -> dict[str, Any]:
         return await self.request_json(
             self.request_body(
@@ -941,9 +958,11 @@ class GeminiStructuredClient:
                 thinking_level=thinking_level,
                 system_instruction=system_instruction,
                 strict_json_schema=strict_json_schema,
+                tools=tools,
             ),
             event_name=event_name,
             schema_version=schema_version,
+            response_observer=response_observer,
         )
 
     async def close(self) -> None:

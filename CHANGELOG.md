@@ -12,8 +12,16 @@ All notable changes to Sieve are documented here.
   who opted into exceptional offers. An optional `settle_seconds` delay
   (`SIEVE_PELANDO_SETTLE_SECONDS`, 0 by default) can hold new deals before evaluation.
 
+- Optional grounded product research (`gemini.research_enabled`, `SIEVE_GEMINI_RESEARCH_ENABLED`):
+  each delivered deal is followed by an "Is it worth it?" report with a verdict, quality summary,
+  price comparison, recent price range, pros, cons and sources, using Gemini's Google Search tool.
+  Requires a paid Gemini key and is limited by `gemini.research_cap`.
+
 ### Changed
 
+- Gemini match reasons are now two to four sentences (matched interest, price versus your limit,
+  caveats) and appear under a "Why you got this" heading; `evaluator.settings.max_output_tokens`
+  defaults to 320.
 - Pelando no longer re-emits every visible deal on each poll, and native replays are rejected
   before loading any per-user preference snapshot, so replays no longer fill the decision history.
 

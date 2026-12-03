@@ -19,6 +19,9 @@ from .models import Decision, Evaluation, Promotion
 from .telegram_formatter import normalize_ui_language
 
 
+MAX_REASON_CHARS = 600
+
+
 class EvaluationError(RuntimeError):
     pass
 
@@ -52,7 +55,7 @@ class GeminiEvaluator:
             "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         ),
         timeout_seconds: float = 20,
-        max_output_tokens: int = 160,
+        max_output_tokens: int = 320,
         retries: int = 3,
         thinking_level: str = "minimal",
         client: httpx.AsyncClient | None = None,
@@ -100,8 +103,13 @@ class GeminiEvaluator:
         )[:2_500]
         prompt = (
             "You evaluate promotions for one person. Use only the matched preference context below. "
-            "Return forward only when the offer concretely matches that context. Write reason as "
-            f"one short plain-text sentence in {reason_language}.\n\n"
+            "Return forward only when the offer concretely matches that context.\n"
+            f"Write reason in {reason_language}, as plain text addressed to the person (\"you\"). "
+            "For forward, write 2 to 4 short sentences: which of their interests the offer "
+            "matches and why, how the price compares with any price limit or condition they set, "
+            "and any caveat such as an unconfirmed variant, size, capacity or seller. "
+            "For discard, write one short sentence. Never mention AI, prompts, scores, filters, "
+            "profiles or this evaluation; say \"your interests\" instead.\n\n"
             f"MATCHED PREFERENCE CONTEXT:\n{context}\n\n"
             f"NORMALIZED PROMOTION:\n{normalized}\n\n"
             f"ESSENTIAL METADATA:\n{json.dumps(metadata, ensure_ascii=False)}"
@@ -112,7 +120,10 @@ class GeminiEvaluator:
                 "decision": {"type": "string", "enum": ["forward", "discard"]},
                 "reason": {
                     "type": "string",
-                    "description": f"One short sentence in {reason_language}.",
+                    "description": (
+                        f"In {reason_language}: 2 to 4 short sentences when forwarding, "
+                        "one sentence when discarding."
+                    ),
                 },
             },
             "required": ["decision", "reason"],
@@ -143,11 +154,15 @@ class GeminiEvaluator:
             raise RetryableEvaluationError("invalid structured Gemini response") from exc
         if decision not in {Decision.FORWARD, Decision.DISCARD} or not reason:
             raise RetryableEvaluationError("incomplete structured Gemini response")
-        sentence_end = re.search(r"[.!?](?:\s|$)", reason)
-        if sentence_end:
-            reason = reason[: sentence_end.end()].strip()
-        if len(reason) > 240:
-            reason = reason[:237].rstrip() + "..."
+        if len(reason) > MAX_REASON_CHARS:
+            # Prefer cutting at the last complete sentence that fits.
+            clipped = reason[:MAX_REASON_CHARS]
+            boundary = max(clipped.rfind(mark) for mark in (". ", "! ", "? "))
+            reason = (
+                clipped[: boundary + 1]
+                if boundary > MAX_REASON_CHARS // 2
+                else clipped[: MAX_REASON_CHARS - 3].rstrip() + "..."
+            )
         return Evaluation(decision, reason)
 
     async def evaluate(
@@ -202,7 +217,7 @@ def create_gemini_evaluator(
             )
         ),
         timeout_seconds=float(settings.get("timeout_seconds", 20)),
-        max_output_tokens=int(settings.get("max_output_tokens", 160)),
+        max_output_tokens=int(settings.get("max_output_tokens", 320)),
         retries=int(settings.get("retries", 3)),
         thinking_level=str(settings.get("thinking_level", "minimal")),
         client=client,

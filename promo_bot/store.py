@@ -1817,7 +1817,7 @@ class SQLiteStateStore:
     def put_presentation_cache(
         self, stage: str, cache_key: str, payload: dict[str, object]
     ) -> None:
-        if stage not in {"facts", "localization", "reason"}:
+        if stage not in {"facts", "localization", "reason", "research"}:
             raise StoreError("unsupported presentation cache stage")
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 64 * 1024:
@@ -2050,7 +2050,7 @@ class SQLiteStateStore:
                             ensure_ascii=False,
                             separators=(",", ":"),
                         ),
-                        reason[:500],
+                        reason[:700],
                         language,
                         now,
                         now,
@@ -2631,6 +2631,17 @@ class SQLiteStateStore:
         with self._lock:
             self._connection.execute(
                 "DELETE FROM gemini_circuit_state WHERE scope=?", (scope,)
+            )
+
+    def count_gemini_stage_attempts(self, quota_day: str, stage: str) -> int:
+        """Count provider attempts for one request event in a Pacific quota day."""
+        with self._lock:
+            return int(
+                self._connection.execute(
+                    "SELECT COUNT(*) FROM gemini_request_ledger "
+                    "WHERE quota_day=? AND stage=?",
+                    (quota_day, stage),
+                ).fetchone()[0]
             )
 
     def gemini_budget_status(

@@ -128,6 +128,24 @@ simples, e até três links capturados deterministicamente podem virar botões. 
 enviada ao modelo: fotos do Telegram e imagens do Pelando são validadas, limitadas a 10 MB,
 armazenadas em `/state/media` e removidas quando todas as entregas terminam.
 
+Quando o Gemini aprova uma oferta, o cartão explica o motivo em **Por que te enviei**: o interesse
+que combinou, como o preço se compara ao seu limite e qualquer ressalva, em duas a quatro frases.
+
+### Pesquisa do produto
+
+Com `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), cada oferta entregue vem seguida de
+uma mensagem **Vale a pena?**: veredito, resumo da qualidade, comparação do preço da oferta com os
+preços recentes, faixa de preço recente, prós, contras e as fontes usadas. O Gemini pesquisa com a
+ferramenta Google Search, e o relatório só aparece quando a resposta se apoia em pelo menos uma
+fonte; caso contrário, o cartão é enviado sem ele. A pesquisa só roda depois da aceitação, fica em
+cache por produto e preço para todos os usuários e é limitada a `gemini.research_cap` pedidos por
+dia do Pacífico (25 por padrão, contados dentro de `daily_cap`).
+
+A busca no Google exige uma chave **paga** da API do Gemini; ela não existe no plano gratuito. Nos
+modelos Gemini 3 em diante, o Google cobra cada consulta de busca feita pelo modelo: 5.000 por mês
+são grátis, depois US$ 14 a cada mil, com limite de 1.500 por dia (preços conferidos em
+2026-12-03). Um relatório pode fazer várias consultas.
+
 ## Interface privada e acessível
 
 O bot de entrega também oferece uma interface de preferências em inglês e português brasileiro. Na
@@ -315,7 +333,7 @@ opcional e também exige `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` e o login abaixo
 As opções comuns ficam em `.env`: `SIEVE_GEMINI_MODEL`, `SIEVE_GEMINI_EVALUATION_ENABLED`,
 `SIEVE_BM25_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_THRESHOLD`, `SIEVE_BM25_AUTO_FORWARD_MODE`,
 `SIEVE_PELANDO_ENABLED`, `SIEVE_PELANDO_SETTLE_SECONDS`, `SIEVE_TELEGRAM_ENABLED`,
-`SIEVE_PREFERENCES_ENABLED` e `SIEVE_LOG_LEVEL`.
+`SIEVE_PREFERENCES_ENABLED`, `SIEVE_GEMINI_RESEARCH_ENABLED` e `SIEVE_LOG_LEVEL`.
 Limites avançados, aliases/regras iniciais e os `chat_ids` opcionais ficam em `config/config.yaml`.
 Sem variáveis de ambiente, o YAML mantém fontes e preferências desativadas. Nunca faça commit
 de tokens, chaves, estado SQLite ou arquivos de sessão do Telegram.

@@ -6,7 +6,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from promo_bot.evaluator import GeminiEvaluator, RetryableEvaluationError
+from promo_bot.evaluator import MAX_REASON_CHARS, GeminiEvaluator, RetryableEvaluationError
 from promo_bot.models import Decision, Promotion
 from promo_bot.sink import TelegramBotSink, format_promotion
 
@@ -98,8 +98,8 @@ async def test_gemini_evaluator_propagates_provider_retry_delay() -> None:
     assert raised.value.retry_after_seconds == 75
 
 
-async def test_gemini_reason_is_bounded_to_one_sentence() -> None:
-    response = httpx.Response(
+def _reason_response(reason: str) -> httpx.Response:
+    return httpx.Response(
         200,
         json={
             "candidates": [
@@ -107,7 +107,10 @@ async def test_gemini_reason_is_bounded_to_one_sentence() -> None:
                     "content": {
                         "parts": [
                             {
-                                "text": '{"decision":"discard","reason":"Não combina. Explicação extra."}'
+                                "text": json.dumps(
+                                    {"decision": "forward", "reason": reason},
+                                    ensure_ascii=False,
+                                )
                             }
                         ]
                     }
@@ -115,8 +118,11 @@ async def test_gemini_reason_is_bounded_to_one_sentence() -> None:
             ]
         },
     )
+
+
+async def _evaluate_reason(reason: str) -> str:
     async with httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda request: response)
+        transport=httpx.MockTransport(lambda request: _reason_response(reason))
     ) as client:
         evaluator = GeminiEvaluator(
             api_key="x",
@@ -126,7 +132,31 @@ async def test_gemini_reason_is_bounded_to_one_sentence() -> None:
             retries=1,
         )
         result = await evaluator.evaluate(Promotion(id="1", source="x", title="x"), "x")
-    assert result.reason == "Não combina."
+    return result.reason
+
+
+async def test_gemini_reason_keeps_a_multi_sentence_explanation() -> None:
+    reason = (
+        "Combina com seu interesse em SSD NVMe de 1 TB. "
+        "O preço de R$ 299 está abaixo do seu teto de R$ 350. "
+        "A versão exata não foi confirmada no anúncio."
+    )
+    assert await _evaluate_reason(reason) == reason
+
+
+async def test_gemini_reason_is_clipped_at_a_sentence_boundary() -> None:
+    sentence = "Esta frase explica um detalhe relevante da oferta enviada. "
+    reason = await _evaluate_reason(sentence * 20)
+    assert len(reason) <= MAX_REASON_CHARS
+    assert reason.endswith("enviada.")
+
+
+def test_evaluation_prompt_asks_for_a_detailed_forward_reason() -> None:
+    evaluator = GeminiEvaluator(api_key="x", model="m", profile="p")
+    body = evaluator._request(Promotion(id="1", source="x", title="SSD"), "ssd", "ssd")
+    prompt = body["contents"][0]["parts"][0]["text"]
+    assert "2 to 4 short sentences" in prompt
+    assert body["generationConfig"]["maxOutputTokens"] == 320
 
 
 async def test_telegram_sink_formats_live_audible_notification_without_test_banner() -> None:

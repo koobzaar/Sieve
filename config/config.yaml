@@ -39,7 +39,7 @@ pipeline:
 evaluator:
   factory: promo_bot.evaluator:create_gemini_evaluator
   settings:
-    max_output_tokens: 160
+    max_output_tokens: 320
 
 gemini:
   api_key_env: GEMINI_API_KEY
@@ -49,6 +49,11 @@ gemini:
   retries: 2
   thinking_level: minimal
   presentation_enabled: false
+  # Grounded "is it worth it?" report for delivered deals. Needs a paid Gemini key:
+  # Google Search grounding is not available on the free tier.
+  research_enabled: ${SIEVE_GEMINI_RESEARCH_ENABLED:-false}
+  # Daily research requests; must fit in daily_cap minus evaluation and preference caps.
+  research_cap: 25
   daily_cap: 400
   evaluation_cap: 350
   preference_cap: 25
@@ -75,6 +80,11 @@ gemini:
       prompt_version: promotion-reason-prompt-v1
       max_input_chars: 1000
       max_output_tokens: 120
+    research:
+      schema_version: promotion-research-v1
+      prompt_version: promotion-research-prompt-v1
+      max_input_chars: 2000
+      max_output_tokens: 1024
 
 preferences:
   enabled: ${SIEVE_PREFERENCES_ENABLED:-false}

@@ -110,7 +110,10 @@ def test_bm25_routing_defaults_and_validation(tmp_path) -> None:
         "verification",
         "localization",
         "reason",
+        "research",
     }
+    assert config.gemini["research_enabled"] is False
+    assert config.gemini["research_cap"] == 25
     assert config.gemini["daily_cap"] == 400
     assert config.gemini["evaluation_cap"] == 350
     assert config.gemini["preference_cap"] == 25

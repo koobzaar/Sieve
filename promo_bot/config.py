@@ -301,6 +301,8 @@ def load_config(path: str | Path) -> AppConfig:
         "retries": evaluator_settings.get("retries", 3),
         "thinking_level": "minimal",
         "presentation_enabled": False,
+        "research_enabled": False,
+        "research_cap": 25,
         "daily_cap": 400,
         "evaluation_cap": 350,
         "preference_cap": 25,
@@ -334,6 +336,7 @@ def load_config(path: str | Path) -> AppConfig:
         ("daily_cap", 1, 500),
         ("evaluation_cap", 1, 500),
         ("preference_cap", 1, 500),
+        ("research_cap", 0, 500),
         ("rpm_cap", 1, 60),
         ("ledger_retention_days", 1, 365),
     ):
@@ -343,6 +346,9 @@ def load_config(path: str | Path) -> AppConfig:
                 f"gemini.{key} must be between {minimum} and {maximum}"
             )
         gemini_settings[key] = value
+    gemini_settings["research_enabled"] = _boolean(
+        gemini_settings["research_enabled"], "gemini.research_enabled"
+    )
     reserved_stage_requests = (
         gemini_settings["evaluation_cap"] + gemini_settings["preference_cap"]
     )
@@ -350,11 +356,21 @@ def load_config(path: str | Path) -> AppConfig:
         raise ConfigurationError(
             "gemini evaluation and preference caps cannot exceed the daily cap"
         )
+    if (
+        gemini_settings["research_enabled"]
+        and reserved_stage_requests + gemini_settings["research_cap"]
+        > gemini_settings["daily_cap"]
+    ):
+        raise ConfigurationError(
+            "gemini.research_cap plus evaluation and preference caps cannot exceed "
+            "the daily cap"
+        )
     stage_defaults = {
         "extraction": (12_000, 900),
         "verification": (20_000, 700),
         "localization": (8_000, 500),
         "reason": (1_000, 120),
+        "research": (2_000, 1_024),
     }
     raw_stages = _mapping(gemini_settings.get("stages", {}), "gemini.stages")
     unknown_stages = set(raw_stages) - set(stage_defaults)

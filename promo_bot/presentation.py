@@ -6,7 +6,8 @@ import json
 import logging
 import re
 import secrets
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .gemini import GeminiError, GeminiStructuredClient
+from .gemini import GeminiError, GeminiStructuredClient, pacific_quota_window
 from .models import (
     DeliveryJob,
     MediaReference,
@@ -24,6 +25,19 @@ from .models import (
     TelegramEntity,
 )
 from .normalization import parse_price as parse_source_price
+from .research import (
+    GOOGLE_SEARCH_TOOL,
+    RESEARCH_EVENT,
+    RESEARCH_PROMPT_VERSION,
+    RESEARCH_SCHEMA,
+    RESEARCH_SCHEMA_VERSION,
+    RESEARCH_SYSTEM_INSTRUCTION,
+    ResearchUnavailable,
+    grounding_sources,
+    render_research,
+    research_prompt,
+    validate_research,
+)
 from .telegram_formatter import normalize_ui_language
 
 
@@ -42,7 +56,9 @@ VERSION_DEFAULTS = {
     "verification": {"schema": VERIFICATION_SCHEMA_VERSION, "prompt": VERIFICATION_PROMPT_VERSION},
     "localization": {"schema": LOCALIZATION_SCHEMA_VERSION, "prompt": LOCALIZATION_PROMPT_VERSION},
     "reason": {"schema": REASON_SCHEMA_VERSION, "prompt": REASON_PROMPT_VERSION},
+    "research": {"schema": RESEARCH_SCHEMA_VERSION, "prompt": RESEARCH_PROMPT_VERSION},
 }
+REASON_HEADING = {"pt-BR": "💬 Por que te enviei", "en": "💬 Why you got this"}
 
 OFFER_FACT_FIELDS = (
     "product_name",
@@ -989,8 +1005,12 @@ class PromotionPresenter:
             "verification": {"max_input_chars": 20_000, "max_output_tokens": 700, **stages.get("verification", {})},
             "localization": {"max_input_chars": 8_000, "max_output_tokens": 500, **stages.get("localization", {})},
             "reason": {"max_input_chars": 1_000, "max_output_tokens": 120, **stages.get("reason", {})},
+            "research": {"max_input_chars": 2_000, "max_output_tokens": 1_024, **stages.get("research", {})},
         }
         self.thinking_level = str(self.settings.get("thinking_level", "minimal"))
+        self.research_enabled = bool(self.settings.get("research_enabled", False))
+        self.research_cap = int(self.settings.get("research_cap", 25))
+        self.clock = time.time
 
     def _cache_key(self, *values: str) -> str:
         return hashlib.sha256("\x1f".join(values).encode("utf-8")).hexdigest()
@@ -1185,6 +1205,83 @@ class PromotionPresenter:
         self.store.put_presentation_cache("reason", cache_key, {"reason": rewritten})
         return rewritten
 
+    async def _research(self, promotion: Promotion, language: str) -> str | None:
+        """Return a grounded worth-it report for an accepted promotion, if available."""
+        if not self.research_enabled or self.research_cap <= 0:
+            return None
+        cache_key = self._cache_key(
+            " ".join(promotion.title.split()).casefold(),
+            str(promotion.price),
+            self._version("research", "schema"),
+            self._version("research", "prompt"),
+            self.gemini.model,
+            language,
+        )
+        cached = self.store.get_presentation_cache("research", cache_key)
+        if cached is not None:
+            try:
+                return render_research(
+                    validate_research(cached["report"]),
+                    list(cached["sources"]),
+                    language,
+                )
+            except (KeyError, TypeError, ResearchUnavailable):
+                self.store.delete_presentation_cache("research", cache_key)
+        quota_day, _, _ = pacific_quota_window(self.clock())
+        if self.store.count_gemini_stage_attempts(quota_day, RESEARCH_EVENT) >= self.research_cap:
+            logger.info(
+                "promotion_research_skipped",
+                extra={"event": "promotion_research_skipped", "reason": "daily_cap"},
+            )
+            return None
+        responses: list[dict[str, Any]] = []
+        try:
+            prompt = research_prompt(
+                promotion,
+                language,
+                max_chars=int(self.stage_settings["research"]["max_input_chars"]),
+            )
+            raw = await self.gemini.generate_json(
+                prompt,
+                RESEARCH_SCHEMA,
+                max_output_tokens=int(self.stage_settings["research"]["max_output_tokens"]),
+                temperature=0.2,
+                thinking_level=self.thinking_level,
+                system_instruction=RESEARCH_SYSTEM_INSTRUCTION,
+                event_name=RESEARCH_EVENT,
+                schema_version=self._version("research", "schema"),
+                strict_json_schema=True,
+                tools=(GOOGLE_SEARCH_TOOL,),
+                response_observer=lambda payload: responses.append(dict(payload)),
+            )
+            report = validate_research(raw)
+            sources = grounding_sources(responses[-1]) if responses else []
+            if not sources:
+                raise ResearchUnavailable("research answer was not grounded in search")
+        except (GeminiError, ResearchUnavailable) as exc:
+            logger.warning(
+                "promotion_research_unavailable",
+                extra={
+                    "event": "promotion_research_unavailable",
+                    "failure_category": type(exc).__name__,
+                    "failure_reason": str(exc)[:160],
+                },
+            )
+            return None
+        # Cache the raw answer so cached reads pass the same validation.
+        self.store.put_presentation_cache(
+            "research", cache_key, {"report": raw, "sources": sources}
+        )
+        return render_research(report, sources, language)
+
+    @staticmethod
+    def _with_research(
+        card: PreparedTelegramCard, research: str | None
+    ) -> PreparedTelegramCard:
+        if research is None:
+            return card
+        return replace(card, followup_texts=(*card.followup_texts, research))
+
     async def _media(self, job: DeliveryJob) -> ResolvedMedia | None:
         if job.promotion.media is None:
             return None
@@ -1263,7 +1360,7 @@ class PromotionPresenter:
             source_text = ""
         elif source_text.startswith(promotion.title.strip() + "\n"):
             source_text = source_text[len(promotion.title.strip()) :].strip()
-        safe_reason = " ".join(_without_controls(reason).split())[:500]
+        safe_reason = " ".join(_without_controls(reason).split())[:700]
         if reason == "above_threshold_with_deterministic_gates":
             safe_reason = (
                 "Combina com seus interesses configurados."
@@ -1304,6 +1401,7 @@ class PromotionPresenter:
         if safe_reason:
             card.line()
             card.line()
+            card.line(((REASON_HEADING[language], "bold"),))
             card.line(((safe_reason, "blockquote"),))
         rendered = card.text.rstrip("\n")
         maximum = 1_024 if media is not None else 4_096
@@ -1342,6 +1440,14 @@ class PromotionPresenter:
 
     async def prepare(self, job: DeliveryJob) -> PreparedTelegramCard:
         language = normalize_ui_language(job.language)
+        research = await self._research(job.promotion, language)
+        return self._with_research(
+            await self._prepare_card(job, language), research
+        )
+
+    async def _prepare_card(
+        self, job: DeliveryJob, language: str
+    ) -> PreparedTelegramCard:
         media: ResolvedMedia | None = None
         try:
             media = await self._media(job)
