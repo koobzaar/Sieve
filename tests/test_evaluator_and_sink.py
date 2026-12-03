@@ -247,3 +247,14 @@ def test_promotion_omits_unavailable_fields_and_escapes_reason() -> None:
     assert "Temperature:" not in text
     assert "&lt;today&gt;" in text
     assert "<blockquote>Matches &lt;unsafe&gt;</blockquote>" in text
+
+
+def test_evaluation_reason_uses_the_recipient_language() -> None:
+    evaluator = GeminiEvaluator(
+        api_key="x", model="m", profile="p", language_provider=lambda: "pt-BR"
+    )
+    promotion = Promotion(id="1", source="x", title="SSD")
+    own = evaluator._request(promotion, "ssd", "ssd", "en")
+    default = evaluator._request(promotion, "ssd", "ssd")
+    assert "in English" in own["contents"][0]["parts"][0]["text"]
+    assert "in Brazilian Portuguese" in default["contents"][0]["parts"][0]["text"]

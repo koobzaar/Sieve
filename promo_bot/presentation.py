@@ -58,7 +58,7 @@ VERSION_DEFAULTS = {
     "reason": {"schema": REASON_SCHEMA_VERSION, "prompt": REASON_PROMPT_VERSION},
     "research": {"schema": RESEARCH_SCHEMA_VERSION, "prompt": RESEARCH_PROMPT_VERSION},
 }
-REASON_HEADING = {"pt-BR": "💬 Por que te enviei", "en": "💬 Why you got this"}
+REASON_HEADING = {"pt-BR": "Por que te enviei", "en": "Why you got this"}
 
 OFFER_FACT_FIELDS = (
     "product_name",

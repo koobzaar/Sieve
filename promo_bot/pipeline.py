@@ -144,12 +144,16 @@ class PromotionPipeline:
         self.delivery_language = "en"
         try:
             parameters = inspect.signature(self.evaluator.evaluate).parameters
-            self._evaluator_accepts_context = (
-                "preference_context" in parameters
-                or any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values())
+            accepts_kwargs = any(
+                item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
             )
+            self._evaluator_accepts_context = (
+                "preference_context" in parameters or accepts_kwargs
+            )
+            self._evaluator_accepts_language = "language" in parameters or accepts_kwargs
         except (TypeError, ValueError):
             self._evaluator_accepts_context = True
+            self._evaluator_accepts_language = False
 
     def bind_user(
         self, user_id: str, chat_id: int, *, language: str = "en"
@@ -162,6 +166,14 @@ class PromotionPipeline:
         self, promotion: Promotion, normalized: str, preference_context: str
     ) -> Evaluation:
         if self._evaluator_accepts_context:
+            if self.user_id is not None and self._evaluator_accepts_language:
+                # Write the reason in the recipient's language, not the admin's.
+                return await self.evaluator.evaluate(
+                    promotion,
+                    normalized,
+                    preference_context=preference_context,
+                    language=self.delivery_language,
+                )
             return await self.evaluator.evaluate(
                 promotion, normalized, preference_context=preference_context
             )

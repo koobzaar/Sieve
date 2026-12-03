@@ -86,15 +86,18 @@ class GeminiEvaluator:
         promotion: Promotion,
         normalized: str,
         preference_context: str | None = None,
+        language: str | None = None,
     ) -> dict[str, Any]:
         metadata = {
             "source": promotion.source,
             "price": str(promotion.price) if promotion.price is not None else None,
             "temperature": promotion.temperature,
         }
-        language = normalize_ui_language(
-            self.language_provider() if self.language_provider is not None else "en"
-        )
+        if language is None:
+            language = (
+                self.language_provider() if self.language_provider is not None else "en"
+            )
+        language = normalize_ui_language(language)
         reason_language = "Brazilian Portuguese" if language == "pt-BR" else "English"
         context = (
             preference_context
@@ -170,10 +173,12 @@ class GeminiEvaluator:
         promotion: Promotion,
         normalized: str,
         preference_context: str | None = None,
+        language: str | None = None,
     ) -> Evaluation:
+        """Evaluate one promotion; ``language`` is the recipient's UI language."""
         try:
             payload = await self.structured_client.request_json(
-                self._request(promotion, normalized, preference_context),
+                self._request(promotion, normalized, preference_context, language),
                 event_name="promotion_evaluation_request",
             )
             return self._parse(payload)

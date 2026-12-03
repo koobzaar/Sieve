@@ -115,7 +115,7 @@ async def test_grounded_research_is_appended_as_a_report(tmp_path) -> None:
 async def test_match_reason_is_shown_with_a_heading(tmp_path) -> None:
     [card] = await prepare_all(tmp_path, Gemini(httpx.Response(503)), enabled=False)
 
-    assert "💬 Por que te enviei\nCombina com seu interesse em SSD." in card.text
+    assert "Por que te enviei\nCombina com seu interesse em SSD." in card.text
     assert card.followup_texts == ()
 
 

@@ -4,6 +4,7 @@ from promo_bot.models import Decision, Evaluation, Promotion
 from promo_bot.pipeline import MultiUserPromotionPipeline, PromotionPipeline
 from promo_bot.preference_store import SQLitePreferenceStore
 from promo_bot.preferences import (
+    AtomicPreferenceProvider,
     OperationAction,
     PreferenceKind,
     PreferenceOperation,
@@ -377,3 +378,38 @@ async def test_all_idle_users_do_not_touch_promotion_work_tables(tmp_path) -> No
             f"SELECT COUNT(*) FROM {table}"
         ).fetchone()[0] == 0
     state.close()
+
+
+async def test_each_user_gets_the_evaluation_reason_in_their_language(tmp_path) -> None:
+    class LanguageEvaluator:
+        def __init__(self) -> None:
+            self.languages: list[str | None] = []
+
+        async def evaluate(self, promotion, normalized, preference_context=None, language=None):
+            self.languages.append(language)
+            return Evaluation(Decision.FORWARD, "ok")
+
+    state = SQLiteStateStore(tmp_path / "state.db")
+    admin = state.bootstrap_admin(telegram_user_id=101, telegram_chat_id=201)
+    pref = SQLitePreferenceStore(state, user_id=admin.id)
+    pref.initialize(profile="", aliases={}, hard_rules=())
+    add_interest(pref, admin.telegram_user_id, "ssd")
+    evaluator = LanguageEvaluator()
+    pipeline = PromotionPipeline(
+        store=state,
+        evaluator=evaluator,
+        sink=FakeSink(),
+        profile="",
+        aliases={},
+        hard_rules=(),
+        threshold=0,
+        auto_forward_threshold=99,
+        auto_forward_mode="off",
+        cold_start_documents=0,
+        preference_provider=AtomicPreferenceProvider(pref.current_snapshot()),
+    )
+    pipeline.bind_user(admin.id, 201, language="en")
+
+    await pipeline.process(Promotion(id="1", source="telegram", title="SSD NVMe 1TB"))
+
+    assert evaluator.languages == ["en"]
