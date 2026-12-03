@@ -155,5 +155,7 @@ class PreparedTelegramCard:
     media_path: str | None = None
     media_mime_type: str | None = None
     followup_texts: tuple[str, ...] = ()
+    # Optional entities per follow-up, aligned with followup_texts by index.
+    followup_entities: tuple[tuple[TelegramEntity, ...], ...] = ()
     fallback: bool = False
     buttons: tuple[TelegramButton, ...] = ()

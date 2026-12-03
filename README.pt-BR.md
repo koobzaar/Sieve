@@ -128,19 +128,30 @@ simples, e até três links capturados deterministicamente podem virar botões. 
 enviada ao modelo: fotos do Telegram e imagens do Pelando são validadas, limitadas a 10 MB,
 armazenadas em `/state/media` e removidas quando todas as entregas terminam.
 
-Quando o Gemini aprova uma oferta, o cartão explica o motivo em **Por que te enviei**: o interesse
+Quando o Gemini aprova uma oferta, o cartão explica o motivo em **Por que combinou**: o interesse
 que combinou, como o preço se compara ao seu limite e qualquer ressalva, em duas a quatro frases.
 
 ### Pesquisa do produto
 
 Com `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), cada oferta entregue vem seguida de
-uma mensagem **Vale a pena?**: veredito, resumo da qualidade, comparação do preço da oferta com os
-preços recentes, faixa de preço recente, prós, contras e as fontes usadas. O Gemini pesquisa com a
+um relatório curto no idioma de quem recebe: um veredito de uma frase em negrito, escrito pelo
+Gemini, e depois dois a quatro parágrafos (até 1.500 caracteres) sobre qualidade e confiabilidade
+segundo análises e donos, reclamações comuns e como o preço se compara aos preços recentes, seguidos
+das fontes usadas. O Gemini pesquisa com a
 ferramenta Google Search, e o relatório só aparece quando a resposta se apoia em pelo menos uma
 fonte; caso contrário, o cartão é enviado sem ele. A pesquisa só roda depois da aceitação, fica em
 cache por produto e preço para todos os usuários e é limitada a `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) pedidos por
 dia do Pacífico (25 por padrão, contados dentro de `daily_cap`, definido em
 `SIEVE_GEMINI_DAILY_CAP`). Use `SIEVE_GEMINI_RESEARCH_ENABLED=false` para desligar a pesquisa.
+
+`gemini.research_sources`, em `config/config.yaml`, define onde a pesquisa deve procurar. Cada tópico
+tem um nome, uma descrição que o Gemini usa para escolhê-lo e os domínios preferidos (tecnologia usa
+por padrão Reddit, Linus Tech Tips, Gamers Nexus, RTINGS, Notebookcheck, TechPowerUp e Adrenaline).
+Domínios em `price_only` (Zoom e Buscapé por padrão) servem para conferir preço, nunca para julgar
+qualidade, e `avoid` lista domínios que não devem ser usados. A API do Gemini não consegue limitar o
+Google Search a sites específicos, então as preferências são instruções no prompt; os domínios
+evitados também são removidos das fontes exibidas, e um relatório que fica sem nenhuma outra fonte
+não é enviado.
 
 A busca no Google exige uma chave **paga** da API do Gemini; ela não existe no plano gratuito. Nos
 modelos Gemini 3 em diante, o Google cobra cada consulta de busca feita pelo modelo: 5.000 por mês

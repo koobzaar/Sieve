@@ -7,7 +7,12 @@ import httpx
 import pytest
 
 from promo_bot.evaluator import MAX_REASON_CHARS, GeminiEvaluator, RetryableEvaluationError
-from promo_bot.models import Decision, Promotion
+from promo_bot.models import (
+    Decision,
+    PreparedTelegramCard,
+    Promotion,
+    TelegramEntity,
+)
 from promo_bot.sink import TelegramBotSink, format_promotion
 
 
@@ -258,3 +263,27 @@ def test_evaluation_reason_uses_the_recipient_language() -> None:
     default = evaluator._request(promotion, "ssd", "ssd")
     assert "in English" in own["contents"][0]["parts"][0]["text"]
     assert "in Brazilian Portuguese" in default["contents"][0]["parts"][0]["text"]
+
+
+async def test_sink_sends_follow_up_entities_and_button_on_last_message() -> None:
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True, "result": {}})
+
+    card = PreparedTelegramCard(
+        text="SSD",
+        entities=(),
+        button_text="View deal",
+        button_url="https://x.test/p",
+        followup_texts=("Good deal. Owners like it.\n\nSources: reddit.com",),
+        followup_entities=((TelegramEntity("bold", 0, 10),),),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        sink = TelegramBotSink(token="token", chat_id="42", client=client)
+        await sink.send_card(42, card)
+
+    assert "reply_markup" not in bodies[0]
+    assert bodies[1]["entities"] == [{"type": "bold", "offset": 0, "length": 10}]
+    assert "reply_markup" in bodies[1]

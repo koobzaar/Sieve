@@ -13,14 +13,16 @@ All notable changes to Sieve are documented here.
   (`SIEVE_PELANDO_SETTLE_SECONDS`, 0 by default) can hold new deals before evaluation.
 
 - Optional grounded product research (`gemini.research_enabled`, `SIEVE_GEMINI_RESEARCH_ENABLED`):
-  each delivered deal is followed by an "Is it worth it?" report with a verdict, quality summary,
-  price comparison, recent price range, pros, cons and sources, using Gemini's Google Search tool.
-  Requires a paid Gemini key and is limited by `gemini.research_cap`.
+  each delivered deal is followed by a prose report in the recipient's language (a bold verdict
+  sentence written by Gemini, then up to four paragraphs on quality, complaints and price) with its
+  sources, using Gemini's Google Search tool. Requires a paid Gemini key and is limited by
+  `gemini.research_cap`. Preferred, price-only and avoided sites per topic are set in
+  `gemini.research_sources`.
 
 ### Changed
 
 - Gemini match reasons are now two to four sentences (matched interest, price versus your limit,
-  caveats) and appear under a "Why you got this" heading; `evaluator.settings.max_output_tokens`
+  caveats) and appear under the localized "Why it matched" heading; `evaluator.settings.max_output_tokens`
   defaults to 320.
 - Pelando no longer re-emits every visible deal on each poll, and native replays are rejected
   before loading any per-user preference snapshot, so replays no longer fill the decision history.

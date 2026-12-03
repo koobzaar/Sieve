@@ -241,10 +241,15 @@ class TelegramBotSink:
         else:
             await self._send_card_text(chat_id, card.text, entities, main_markup)
         for index, followup in enumerate(card.followup_texts):
+            followup_entities = (
+                card.followup_entities[index]
+                if index < len(card.followup_entities)
+                else ()
+            )
             await self._send_card_text(
                 chat_id,
                 followup,
-                [],
+                [entity.to_dict() for entity in followup_entities],
                 markup if index == len(card.followup_texts) - 1 else None,
             )
 

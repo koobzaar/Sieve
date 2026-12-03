@@ -178,19 +178,29 @@ Optional Gemini presentation remains available behind `gemini.presentation_enabl
 the production configuration. Each enabled stage performs one validated logical request and falls
 back immediately on invalid output.
 
-When Gemini forwards a deal, the card explains why under **Why you got this**: the matched interest,
+When Gemini forwards a deal, the card explains why under **Why it matched**: the matched interest,
 how the price compares with your limit, and any caveat, in two to four sentences.
 
 ### Product research
 
 With `gemini.research_enabled` (`SIEVE_GEMINI_RESEARCH_ENABLED`), every delivered deal is followed by
-an **Is it worth it?** message: a verdict, a quality summary, how the offer price compares with recent
-prices, the recent price range, pros, cons and the sources used. Gemini researches with the Google
+a short research report in the recipient's language: a bold one-sentence verdict written by Gemini,
+then two to four paragraphs (up to 1,500 characters) on quality and reliability according to
+reviewers and owners, common complaints, and how the price compares with recent prices, followed by
+the sources used. Gemini researches with the Google
 Search tool and the report is shown only when the answer is grounded in at least one source;
 otherwise the card is sent without it. Research runs only after acceptance, is cached per product
 and price for all users, and is limited to `gemini.research_cap` (`SIEVE_GEMINI_RESEARCH_CAP`) requests per Pacific day (25
 by default, counted inside `daily_cap`, set with `SIEVE_GEMINI_DAILY_CAP`). Set
 `SIEVE_GEMINI_RESEARCH_ENABLED=false` to turn research off.
+
+`gemini.research_sources` in `config/config.yaml` sets where research should look. Each topic has a
+name, a description Gemini uses to pick it, and its preferred domains (technology defaults to Reddit,
+Linus Tech Tips, Gamers Nexus, RTINGS, Notebookcheck, TechPowerUp and Adrenaline). `price_only`
+domains (Zoom and Buscapé by default) may be used to check prices but not to judge quality, and
+`avoid` lists domains never to use. The Gemini API cannot restrict Google Search to specific sites,
+so preferences are instructions in the prompt; avoided domains are also removed from the shown
+sources, and a report left without any other source is not sent.
 
 Google Search grounding needs a **paid** Gemini API key; it is not available on the free tier. On
 Gemini 3 and newer models, Google bills each search query the model runs: 5,000 queries per month

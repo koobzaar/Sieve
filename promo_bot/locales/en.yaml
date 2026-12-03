@@ -110,6 +110,7 @@
 "promotion.source": "Source"
 "promotion.temperature": "Temperature"
 "promotion.reason": "Why it matched"
+"promotion.sources": "Sources"
 "alert.title": "Sieve alert"
 "alert.database_failure": "Database health check failed ({error_type})."
 "alert.component_failure":

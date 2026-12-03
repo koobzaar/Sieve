@@ -26,6 +26,7 @@ from .models import (
 )
 from .normalization import parse_price as parse_source_price
 from .research import (
+    DEFAULT_RESEARCH_SOURCES,
     GOOGLE_SEARCH_TOOL,
     RESEARCH_EVENT,
     RESEARCH_PROMPT_VERSION,
@@ -39,6 +40,7 @@ from .research import (
     validate_research,
 )
 from .telegram_formatter import normalize_ui_language
+from .translation import translate
 
 
 logger = logging.getLogger(__name__)
@@ -58,7 +60,6 @@ VERSION_DEFAULTS = {
     "reason": {"schema": REASON_SCHEMA_VERSION, "prompt": REASON_PROMPT_VERSION},
     "research": {"schema": RESEARCH_SCHEMA_VERSION, "prompt": RESEARCH_PROMPT_VERSION},
 }
-REASON_HEADING = {"pt-BR": "Por que te enviei", "en": "Why you got this"}
 
 OFFER_FACT_FIELDS = (
     "product_name",
@@ -1005,11 +1006,14 @@ class PromotionPresenter:
             "verification": {"max_input_chars": 20_000, "max_output_tokens": 700, **stages.get("verification", {})},
             "localization": {"max_input_chars": 8_000, "max_output_tokens": 500, **stages.get("localization", {})},
             "reason": {"max_input_chars": 1_000, "max_output_tokens": 120, **stages.get("reason", {})},
-            "research": {"max_input_chars": 2_000, "max_output_tokens": 1_024, **stages.get("research", {})},
+            "research": {"max_input_chars": 4_000, "max_output_tokens": 1_024, **stages.get("research", {})},
         }
         self.thinking_level = str(self.settings.get("thinking_level", "minimal"))
         self.research_enabled = bool(self.settings.get("research_enabled", False))
         self.research_cap = int(self.settings.get("research_cap", 25))
+        self.research_sources = self.settings.get(
+            "research_sources", DEFAULT_RESEARCH_SOURCES
+        )
         self.clock = time.time
 
     def _cache_key(self, *values: str) -> str:
@@ -1205,7 +1209,9 @@ class PromotionPresenter:
         self.store.put_presentation_cache("reason", cache_key, {"reason": rewritten})
         return rewritten
 
-    async def _research(self, promotion: Promotion, language: str) -> str | None:
+    async def _research(
+        self, promotion: Promotion, language: str
+    ) -> tuple[str, tuple[TelegramEntity, ...]] | None:
         """Return a grounded worth-it report for an accepted promotion, if available."""
         if not self.research_enabled or self.research_cap <= 0:
             return None
@@ -1216,6 +1222,7 @@ class PromotionPresenter:
             self._version("research", "prompt"),
             self.gemini.model,
             language,
+            json.dumps(self.research_sources, sort_keys=True),
         )
         cached = self.store.get_presentation_cache("research", cache_key)
         if cached is not None:
@@ -1240,6 +1247,7 @@ class PromotionPresenter:
                 promotion,
                 language,
                 max_chars=int(self.stage_settings["research"]["max_input_chars"]),
+                sources=self.research_sources,
             )
             raw = await self.gemini.generate_json(
                 prompt,
@@ -1255,9 +1263,13 @@ class PromotionPresenter:
                 response_observer=lambda payload: responses.append(dict(payload)),
             )
             report = validate_research(raw)
-            sources = grounding_sources(responses[-1]) if responses else []
+            sources = (
+                grounding_sources(responses[-1], avoid=self.research_sources["avoid"])
+                if responses
+                else []
+            )
             if not sources:
-                raise ResearchUnavailable("research answer was not grounded in search")
+                raise ResearchUnavailable("research answer has no usable grounded source")
         except (GeminiError, ResearchUnavailable) as exc:
             logger.warning(
                 "promotion_research_unavailable",
@@ -1276,11 +1288,21 @@ class PromotionPresenter:
 
     @staticmethod
     def _with_research(
-        card: PreparedTelegramCard, research: str | None
+        card: PreparedTelegramCard,
+        research: tuple[str, tuple[TelegramEntity, ...]] | None,
     ) -> PreparedTelegramCard:
         if research is None:
             return card
-        return replace(card, followup_texts=(*card.followup_texts, research))
+        text, entities = research
+        earlier = tuple(
+            card.followup_entities[index] if index < len(card.followup_entities) else ()
+            for index in range(len(card.followup_texts))
+        )
+        return replace(
+            card,
+            followup_texts=(*card.followup_texts, text),
+            followup_entities=(*earlier, entities),
+        )
 
     async def _media(self, job: DeliveryJob) -> ResolvedMedia | None:
         if job.promotion.media is None:
@@ -1401,7 +1423,7 @@ class PromotionPresenter:
         if safe_reason:
             card.line()
             card.line()
-            card.line(((REASON_HEADING[language], "bold"),))
+            card.line(((translate("promotion.reason", locale=language), "bold"),))
             card.line(((safe_reason, "blockquote"),))
         rendered = card.text.rstrip("\n")
         maximum = 1_024 if media is not None else 4_096

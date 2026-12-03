@@ -10,6 +10,8 @@ from typing import Any, Callable, Literal
 
 import yaml
 
+from .research import DEFAULT_RESEARCH_SOURCES, valid_domain
+
 
 class ConfigurationError(ValueError):
     pass
@@ -84,6 +86,51 @@ class AppConfig:
     failure_alert_threshold: int = 3
     llm_outage_alert_seconds: int = 300
     shutdown_timeout_seconds: int = 30
+
+
+def _domain_list(value: Any, key: str) -> list[str]:
+    if not isinstance(value, list) or len(value) > 20:
+        raise ConfigurationError(f"{key} must be a list of at most 20 domains")
+    domains = [str(item).strip().casefold() for item in value]
+    for domain in domains:
+        if not valid_domain(domain):
+            raise ConfigurationError(f"{key} has an invalid domain: {domain!r}")
+    return list(dict.fromkeys(domains))
+
+
+def _research_sources(value: Any) -> dict[str, Any]:
+    key = "gemini.research_sources"
+    sources = _mapping(value, key)
+    unknown = set(sources) - {"topics", "price_only", "avoid"}
+    if unknown:
+        raise ConfigurationError(f"{key} has unknown keys: {sorted(unknown)}")
+    topics = sources.get("topics", [])
+    if not isinstance(topics, list) or not 1 <= len(topics) <= 10:
+        raise ConfigurationError(f"{key}.topics must list 1 to 10 topics")
+    validated: list[dict[str, Any]] = []
+    for index, raw_topic in enumerate(topics):
+        topic = _mapping(raw_topic, f"{key}.topics[{index}]")
+        if set(topic) != {"name", "description", "prefer"}:
+            raise ConfigurationError(
+                f"{key}.topics[{index}] needs exactly name, description and prefer"
+            )
+        name = str(topic["name"]).strip()
+        description = str(topic["description"]).strip()
+        if not name or len(name) > 40 or not description or len(description) > 200:
+            raise ConfigurationError(
+                f"{key}.topics[{index}] name (1-40) or description (1-200) is invalid"
+            )
+        prefer = _domain_list(topic["prefer"], f"{key}.topics[{index}].prefer")
+        if not prefer:
+            raise ConfigurationError(f"{key}.topics[{index}].prefer must not be empty")
+        validated.append({"name": name, "description": description, "prefer": prefer})
+    price_only = _domain_list(sources.get("price_only", []), f"{key}.price_only")
+    avoid = _domain_list(sources.get("avoid", []), f"{key}.avoid")
+    preferred = {domain for topic in validated for domain in topic["prefer"]}
+    overlap = sorted(set(avoid) & (preferred | set(price_only)))
+    if overlap:
+        raise ConfigurationError(f"{key}.avoid conflicts with other lists: {overlap}")
+    return {"topics": validated, "price_only": price_only, "avoid": avoid}
 
 
 def _mapping(value: Any, key: str) -> dict[str, Any]:
@@ -349,6 +396,9 @@ def load_config(path: str | Path) -> AppConfig:
     gemini_settings["research_enabled"] = _boolean(
         gemini_settings["research_enabled"], "gemini.research_enabled"
     )
+    gemini_settings["research_sources"] = _research_sources(
+        gemini_settings.get("research_sources", DEFAULT_RESEARCH_SOURCES)
+    )
     reserved_stage_requests = (
         gemini_settings["evaluation_cap"] + gemini_settings["preference_cap"]
     )
@@ -370,7 +420,7 @@ def load_config(path: str | Path) -> AppConfig:
         "verification": (20_000, 700),
         "localization": (8_000, 500),
         "reason": (1_000, 120),
-        "research": (2_000, 1_024),
+        "research": (4_000, 1_024),
     }
     raw_stages = _mapping(gemini_settings.get("stages", {}), "gemini.stages")
     unknown_stages = set(raw_stages) - set(stage_defaults)
