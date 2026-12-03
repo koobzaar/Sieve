@@ -13,7 +13,8 @@ from promo_bot.models import (
     Promotion,
     TelegramEntity,
 )
-from promo_bot.sink import TelegramBotSink, format_promotion
+from promo_bot.sink import TelegramBotSink
+from promo_bot.telegram_formatter import TelegramFormatter
 
 
 async def test_gemini_sends_minimal_structured_stateless_request() -> None:
@@ -190,7 +191,7 @@ async def test_telegram_sink_formats_live_audible_notification_without_test_bann
     assert bodies[0]["disable_notification"] is False
     assert bodies[1]["disable_notification"] is False
     assert "Sieve alert" in bodies[1]["text"]
-    assert format_promotion(promotion, "x").startswith("<b>SSD</b>")
+    assert TelegramFormatter("en").promotion_card(promotion, "x")[0].startswith("<b>SSD</b>")
 
 
 async def test_sink_and_evaluator_follow_persistent_ui_language() -> None:
@@ -243,9 +244,7 @@ def test_promotion_omits_unavailable_fields_and_escapes_reason() -> None:
         source="",
         title="Deal <today>",
     )
-    text = format_promotion(
-        promotion, "Matches <unsafe>", language="en"
-    )
+    text = TelegramFormatter("en").promotion_card(promotion, "Matches <unsafe>")[0]
 
     assert "R$" not in text
     assert "Source:" not in text

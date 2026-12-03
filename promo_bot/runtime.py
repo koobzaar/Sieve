@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from . import USER_AGENT
 from .config import AppConfig, env_secret, load_factory, validate_runtime_config
 from .cooling import CoolingTracker
 from .delivery import TelegramDeliveryWorker
@@ -26,8 +27,8 @@ from .preference_bot import (
 from .preference_interpreter import create_gemini_preference_interpreter
 from .preference_store import SQLitePreferenceStore
 from .presentation import MediaResolver, PromotionPresenter
+from .protocols import SourceSchemaError
 from .preferences import AtomicPreferenceProvider, PreferenceSnapshot
-from .sources.pelando import PelandoSchemaError
 from .store import SQLiteStateStore, StoreError
 from .telegram_formatter import TelegramFormatter
 
@@ -76,7 +77,7 @@ class Service:
             timeout=httpx.Timeout(20, connect=10),
             limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
             follow_redirects=True,
-            headers={"User-Agent": "sieve/1.1.0-beta.2"},
+            headers={"User-Agent": USER_AGENT},
         )
         preference_settings = config.preferences
         if preference_settings.enabled:
@@ -335,7 +336,7 @@ class Service:
             return
         started = self._failure_started.setdefault(name, time.monotonic())
         elapsed = time.monotonic() - started
-        schema_failure = isinstance(error, PelandoSchemaError)
+        schema_failure = isinstance(error, SourceSchemaError)
         immediate = isinstance(error, StoreError)
         persistent_llm = (
             name == "llm" and elapsed >= self.config.llm_outage_alert_seconds

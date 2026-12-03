@@ -145,13 +145,13 @@ def _boolean(value: Any, key: str) -> bool:
     return value
 
 
-def _integer(value: Any, key: str) -> int:
+def integer_setting(value: Any, key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigurationError(f"{key} must be an integer")
     return value
 
 
-def _number(value: Any, key: str) -> float:
+def number_setting(value: Any, key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigurationError(f"{key} must be a number")
     if not math.isfinite(value):
@@ -228,7 +228,7 @@ def _hard_rules(pipeline: dict[str, Any]) -> tuple[HardFilterRule, ...]:
                 f"hard rule id must be nonempty and unique: {rule_id!r}"
             )
         try:
-            priority = _integer(rule["priority"], f"hard rule {rule_id}.priority")
+            priority = integer_setting(rule["priority"], f"hard rule {rule_id}.priority")
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(
                 f"hard rule {rule_id!r} needs an integer priority"
@@ -362,8 +362,8 @@ def load_config(path: str | Path) -> AppConfig:
         raise ConfigurationError("gemini.api_key_env must be nonempty")
     if not str(gemini_settings.get("model", "")).strip():
         raise ConfigurationError("gemini.model must be explicitly configured")
-    gemini_settings["retries"] = _integer(gemini_settings["retries"], "gemini.retries")
-    gemini_settings["timeout_seconds"] = _number(
+    gemini_settings["retries"] = integer_setting(gemini_settings["retries"], "gemini.retries")
+    gemini_settings["timeout_seconds"] = number_setting(
         gemini_settings["timeout_seconds"], "gemini.timeout_seconds"
     )
     if not 1 <= gemini_settings["retries"] <= 5:
@@ -387,7 +387,7 @@ def load_config(path: str | Path) -> AppConfig:
         ("rpm_cap", 1, 60),
         ("ledger_retention_days", 1, 365),
     ):
-        value = _integer(gemini_settings[key], f"gemini.{key}")
+        value = integer_setting(gemini_settings[key], f"gemini.{key}")
         if not minimum <= value <= maximum:
             raise ConfigurationError(
                 f"gemini.{key} must be between {minimum} and {maximum}"
@@ -438,11 +438,11 @@ def load_config(path: str | Path) -> AppConfig:
             "prompt_version": str(
                 stage.get("prompt_version", f"promotion-{stage_name}-prompt-v1")
             ),
-            "max_input_chars": _integer(
+            "max_input_chars": integer_setting(
                 stage.get("max_input_chars", default_input),
                 f"gemini.stages.{stage_name}.max_input_chars",
             ),
-            "max_output_tokens": _integer(
+            "max_output_tokens": integer_setting(
                 stage.get("max_output_tokens", default_output),
                 f"gemini.stages.{stage_name}.max_output_tokens",
             ),
@@ -485,34 +485,34 @@ def load_config(path: str | Path) -> AppConfig:
         admin_telegram_user_id_env=str(
             preference_raw.get("admin_telegram_user_id_env", "TELEGRAM_ADMIN_USER_ID")
         ),
-        max_users=_integer(
+        max_users=integer_setting(
             preference_raw.get("max_users", 10), "preferences.max_users"
         ),
         token_env=str(preference_raw.get("token_env", "TELEGRAM_BOT_TOKEN")),
         api_url=str(preference_raw.get("api_url", "https://api.telegram.org")),
-        polling_timeout=_integer(
+        polling_timeout=integer_setting(
             preference_raw.get("polling_timeout", 30), "preferences.polling_timeout"
         ),
-        queue_capacity=_integer(
+        queue_capacity=integer_setting(
             preference_raw.get("queue_capacity", 20), "preferences.queue_capacity"
         ),
-        rate_per_minute=_integer(
+        rate_per_minute=integer_setting(
             preference_raw.get("rate_per_minute", 5), "preferences.rate_per_minute"
         ),
-        rate_per_hour=_integer(
+        rate_per_hour=integer_setting(
             preference_raw.get("rate_per_hour", 20), "preferences.rate_per_hour"
         ),
-        confirmation_ttl_seconds=_integer(
+        confirmation_ttl_seconds=integer_setting(
             preference_raw.get("confirmation_ttl_seconds", 600),
             "preferences.confirmation_ttl_seconds",
         ),
-        max_entries=_integer(
+        max_entries=integer_setting(
             preference_raw.get("max_entries", 500), "preferences.max_entries"
         ),
-        max_operations=_integer(
+        max_operations=integer_setting(
             preference_raw.get("max_operations", 25), "preferences.max_operations"
         ),
-        max_state_bytes=_integer(
+        max_state_bytes=integer_setting(
             preference_raw.get("max_state_bytes", 128 * 1024),
             "preferences.max_state_bytes",
         ),
@@ -546,17 +546,17 @@ def load_config(path: str | Path) -> AppConfig:
         pipeline.get("gemini_evaluation_enabled", True),
         "pipeline.gemini_evaluation_enabled",
     )
-    bm25_threshold = _number(
+    bm25_threshold = number_setting(
         pipeline.get("bm25_threshold", 2.0), "pipeline.bm25_threshold"
     )
-    bm25_auto_forward_threshold = _number(
+    bm25_auto_forward_threshold = number_setting(
         pipeline.get("bm25_auto_forward_threshold", 7.0),
         "pipeline.bm25_auto_forward_threshold",
     )
     bm25_auto_forward_mode = str(
         pipeline.get("bm25_auto_forward_mode", "shadow")
     ).casefold()
-    bm25_below_threshold_audit_rate = _number(
+    bm25_below_threshold_audit_rate = number_setting(
         pipeline.get("bm25_below_threshold_audit_rate", 0.05),
         "pipeline.bm25_below_threshold_audit_rate",
     )
@@ -581,27 +581,27 @@ def load_config(path: str | Path) -> AppConfig:
             "pipeline.bm25_below_threshold_audit_rate must be between 0 and 1"
         )
     config = AppConfig(
-        queue_capacity=_integer(
+        queue_capacity=integer_setting(
             runtime.get("queue_capacity", 256), "runtime.queue_capacity"
         ),
         state_path=str(state.get("path", "/state/sieve.db")),
         state_media_path=str(state.get("media_path", "/state/media")),
-        retention_days=_integer(
+        retention_days=integer_setting(
             state.get("retention_days", 30), "state.retention_days"
         ),
-        retention_cap=_integer(
+        retention_cap=integer_setting(
             state.get("retention_cap", 50_000), "state.retention_cap"
         ),
-        corpus_limit=_integer(state.get("corpus_limit", 10_000), "state.corpus_limit"),
-        retry_limit=_integer(state.get("retry_limit", 100), "state.retry_limit"),
-        retry_ttl_seconds=_integer(
+        corpus_limit=integer_setting(state.get("corpus_limit", 10_000), "state.corpus_limit"),
+        retry_limit=integer_setting(state.get("retry_limit", 100), "state.retry_limit"),
+        retry_ttl_seconds=integer_setting(
             state.get("retry_ttl_seconds", 3_600), "state.retry_ttl_seconds"
         ),
-        delivery_dedup_seconds=_integer(
+        delivery_dedup_seconds=integer_setting(
             state.get("delivery_dedup_seconds", 86_400),
             "state.delivery_dedup_seconds",
         ),
-        memory_limit_mb=_integer(
+        memory_limit_mb=integer_setting(
             runtime.get("memory_limit_mb", 220), "runtime.memory_limit_mb"
         ),
         profile=str(pipeline.get("profile", "")),
@@ -612,12 +612,12 @@ def load_config(path: str | Path) -> AppConfig:
         bm25_auto_forward_threshold=bm25_auto_forward_threshold,
         bm25_auto_forward_mode=bm25_auto_forward_mode,  # type: ignore[arg-type]
         bm25_below_threshold_audit_rate=bm25_below_threshold_audit_rate,
-        bm25_k1=_number(pipeline.get("bm25_k1", 1.2), "pipeline.bm25_k1"),
-        bm25_b=_number(pipeline.get("bm25_b", 0.75), "pipeline.bm25_b"),
-        cold_start_documents=_integer(
+        bm25_k1=number_setting(pipeline.get("bm25_k1", 1.2), "pipeline.bm25_k1"),
+        bm25_b=number_setting(pipeline.get("bm25_b", 0.75), "pipeline.bm25_b"),
+        cold_start_documents=integer_setting(
             pipeline.get("cold_start_documents", 500), "pipeline.cold_start_documents"
         ),
-        exceptional_temperature=_integer(
+        exceptional_temperature=integer_setting(
             pipeline.get("exceptional_temperature", 300),
             "pipeline.exceptional_temperature",
         ),
@@ -630,14 +630,14 @@ def load_config(path: str | Path) -> AppConfig:
         sink_factory=str(sink.get("factory", "promo_bot.sink:create_telegram_sink")),
         sink=_mapping(sink.get("settings", {}), "sink.settings"),
         preferences=preference_config,
-        failure_alert_threshold=_integer(
+        failure_alert_threshold=integer_setting(
             runtime.get("failure_alert_threshold", 3), "runtime.failure_alert_threshold"
         ),
-        llm_outage_alert_seconds=_integer(
+        llm_outage_alert_seconds=integer_setting(
             runtime.get("llm_outage_alert_seconds", 300),
             "runtime.llm_outage_alert_seconds",
         ),
-        shutdown_timeout_seconds=_integer(
+        shutdown_timeout_seconds=integer_setting(
             runtime.get("shutdown_timeout_seconds", 30),
             "runtime.shutdown_timeout_seconds",
         ),
@@ -668,66 +668,19 @@ def load_config(path: str | Path) -> AppConfig:
         if not getattr(config, key).strip():
             raise ConfigurationError(f"{key} must be nonempty")
     for source in sources:
-        if source.factory == "promo_bot.sources.pelando:create_pelando_source":
-            for key in (
-                "interval_seconds",
-                "timeout_seconds",
-                "detail_failure_ttl_seconds",
-            ):
-                if (
-                    key in source.settings
-                    and _number(source.settings[key], f"source {source.name}.{key}")
-                    <= 0
-                ):
-                    raise ConfigurationError(
-                        f"source {source.name}.{key} must be positive"
-                    )
-            settle = source.settings.get("settle_seconds", 0)
-            if _number(settle, f"source {source.name}.settle_seconds") < 0:
-                raise ConfigurationError(
-                    f"source {source.name}.settle_seconds must be nonnegative"
-                )
-            ttl = source.settings.get("watch_ttl_seconds", 21_600)
-            if _number(ttl, f"source {source.name}.watch_ttl_seconds") <= settle:
-                raise ConfigurationError(
-                    f"source {source.name}.watch_ttl_seconds must exceed settle_seconds"
-                )
-            cooling = _number(
-                source.settings.get("cooling_window_seconds", 0),
-                f"source {source.name}.cooling_window_seconds",
-            )
-            if not 0 <= cooling <= 3_600:
-                raise ConfigurationError(
-                    f"source {source.name}.cooling_window_seconds must be between 0 and 3600"
-                )
-            for key in ("detail_concurrency", "detail_cache_size", "watch_limit"):
-                if (
-                    key in source.settings
-                    and _integer(source.settings[key], f"source {source.name}.{key}")
-                    <= 0
-                ):
-                    raise ConfigurationError(
-                        f"source {source.name}.{key} must be positive"
-                    )
-        elif source.factory == "promo_bot.sources.telegram:create_telegram_source":
-            chat_ids = source.settings.get("chat_ids", [])
-            if not isinstance(chat_ids, list) or any(
-                isinstance(value, bool) or not isinstance(value, int) or value == 0
-                for value in chat_ids
-            ):
-                raise ConfigurationError(
-                    f"source {source.name}.chat_ids must be a list of nonzero integers"
-                )
+        validate = _source_hook(source.factory, "validate_settings")
+        if validate is not None:
+            validate(source.name, source.settings)
     if config.sink_factory == "promo_bot.sink:create_telegram_sink":
         for key in ("timeout_seconds", "media_timeout_seconds"):
             if (
                 key in config.sink
-                and _number(config.sink[key], f"sink.settings.{key}") <= 0
+                and number_setting(config.sink[key], f"sink.settings.{key}") <= 0
             ):
                 raise ConfigurationError(f"sink.settings.{key} must be positive")
         if (
             "media_max_bytes" in config.sink
-            and _integer(
+            and integer_setting(
                 config.sink["media_max_bytes"], "sink.settings.media_max_bytes"
             )
             <= 0
@@ -747,7 +700,7 @@ def validate_runtime_config(config: AppConfig) -> None:
     """Check startup requirements before opening databases or network clients."""
     if not any(source.enabled for source in config.sources):
         raise ConfigurationError(
-            "no enabled promotion sources; enable Telegram or Pelando"
+            "no enabled promotion sources; enable at least one entry under sources"
         )
     env_secret(str(config.gemini["api_key_env"]))
     if config.sink_factory == "promo_bot.sink:create_telegram_sink":
@@ -759,25 +712,41 @@ def validate_runtime_config(config: AppConfig) -> None:
     for source in config.sources:
         if source.enabled:
             load_factory(source.factory)
-            if source.factory == "promo_bot.sources.telegram:create_telegram_source":
-                numeric_variables.append(
-                    str(source.settings.get("api_id_env", "TELEGRAM_API_ID"))
-                )
-                env_secret(
-                    str(source.settings.get("api_hash_env", "TELEGRAM_API_HASH"))
-                )
+            validate = _source_hook(source.factory, "validate_runtime")
+            if validate is not None:
+                validate(source.name, source.settings)
     for name in numeric_variables:
-        value = env_secret(name)
-        try:
-            valid = int(value) > 0
-        except ValueError:
-            valid = False
-        if not valid:
-            raise ConfigurationError(
-                f"environment variable {name} must be a positive integer"
-            )
+        positive_integer_env(name)
     load_factory(config.evaluator_factory)
     load_factory(config.sink_factory)
+
+
+def positive_integer_env(name: str) -> int:
+    """Read a required environment variable that must be a positive integer."""
+    value = env_secret(name)
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number <= 0:
+        raise ConfigurationError(f"environment variable {name} must be a positive integer")
+    return number
+
+
+def _source_hook(factory_path: str, hook: str) -> Callable[..., Any] | None:
+    """Return an optional validation hook defined next to a source factory.
+
+    Sources own their settings: a module may define ``validate_settings`` and
+    ``validate_runtime``. Modules that cannot be imported are left to the
+    runtime factory check.
+    """
+    module_name = factory_path.split(":", 1)[0]
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return None
+    candidate = getattr(module, hook, None)
+    return candidate if callable(candidate) else None
 
 
 def load_factory(path: str) -> Callable[..., Any]:

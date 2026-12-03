@@ -146,7 +146,7 @@ sources:
       url: https://www.pelando.com.br/recentes
       interval_seconds: 120
       timeout_seconds: 20
-      user_agent: sieve/1.1.0-beta.2 (+private-use)
+      # user_agent defaults to "sieve/<version> (+private-use)"; set it only to override.
       # Optional delay before evaluating new deals; 0 evaluates immediately. Deals that
       # heat up later are re-checked for exceptional offers either way.
       settle_seconds: ${SIEVE_PELANDO_SETTLE_SECONDS:-0}

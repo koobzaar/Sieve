@@ -41,12 +41,9 @@ def parse_stated_discount(text: str) -> float | None:
 
 
 def detect_exceptional(promotion: Promotion, temperature_threshold: int = 300) -> ExceptionalResult:
-    if (
-        promotion.source.casefold() == "pelando"
-        and promotion.temperature is not None
-        and promotion.temperature >= temperature_threshold
-    ):
-        return ExceptionalResult(True, f"pelando_temperature:{promotion.temperature}")
+    # Any source may report a community temperature (votes); a high one is exceptional.
+    if promotion.temperature is not None and promotion.temperature >= temperature_threshold:
+        return ExceptionalResult(True, f"community_temperature:{promotion.temperature}")
     text = normalize_text(f"{promotion.title} {promotion.text}")
     phrase = next((phrase for phrase in EXCEPTIONAL_PHRASES if phrase in text), None)
     if phrase:

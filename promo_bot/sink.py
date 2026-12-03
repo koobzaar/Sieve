@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from . import USER_AGENT
 from .config import env_secret
 from .models import PreparedTelegramCard, Promotion, SentCard
 from .telegram_formatter import TelegramFormatter, normalize_ui_language
@@ -31,17 +32,6 @@ class DeliveryError(SinkError):
         self.retry_after = retry_after
 
 
-def format_promotion(
-    promotion: Promotion,
-    reason: str,
-    *,
-    language: str = "en",
-) -> str:
-    return TelegramFormatter(language).promotion_card(
-        promotion, reason
-    )[0]
-
-
 class TelegramBotSink:
     def __init__(
         self,
@@ -61,7 +51,7 @@ class TelegramBotSink:
         self.client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_seconds, connect=min(10, timeout_seconds)),
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
-            headers={"User-Agent": "sieve/1.1.0-beta.2"},
+            headers={"User-Agent": USER_AGENT},
         )
 
     def set_language_provider(self, provider: Callable[[], str]) -> None:

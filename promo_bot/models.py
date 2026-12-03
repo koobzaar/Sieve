@@ -43,6 +43,14 @@ class MediaReference:
         return cls(**data)
 
 
+# Metadata a source sets when it re-emits a deal it already emitted.
+REOBSERVATION_KEY = "reobservation"
+# The deal became hot after a cold emission (re-checked for exceptional offers).
+TEMPERATURE_REOBSERVATION = "temperature"
+# Only the temperature changed shortly after emission (follow-up on delivered cards).
+TEMPERATURE_UPDATE = "temperature_update"
+
+
 @dataclass(slots=True)
 class Promotion:
     id: str

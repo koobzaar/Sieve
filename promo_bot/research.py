@@ -1,7 +1,7 @@
 """Grounded product research shown after a promotion has been accepted.
 
 The research runs only for deliveries, uses Gemini's Google Search tool, and is
-rendered as a prose follow-up message in the recipient's language. Claims are
+rendered as prose in the recipient's language, inside the card message. Claims are
 shown only when the response carries at least one usable grounded web source.
 The Gemini API cannot restrict which sites Google Search uses, so preferred
 sources are requested in the prompt, while avoided sources are enforced here.

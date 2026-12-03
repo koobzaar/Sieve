@@ -12,6 +12,7 @@ from promo_bot.delivery import TelegramDeliveryWorker
 from promo_bot.gemini import GeminiStructuredClient
 from promo_bot.models import MediaReference, PreparedTelegramCard, Promotion, TelegramButton
 from promo_bot.presentation import (
+    display_reason,
     coupon_codes,
     MediaError,
     MediaResolver,
@@ -549,6 +550,17 @@ def test_exceptional_reason_uses_only_telegrams_blockquote_entity() -> None:
     assert "▎" not in card.text
 
 
+def test_temperature_reason_never_names_the_source() -> None:
+    for code in ("community_temperature:320", "pelando_temperature:320"):
+        for language in ("pt-BR", "en"):
+            text = display_reason(code, language)
+            assert "pelando" not in text.casefold()
+            assert "320" not in text
+    assert display_reason("community_temperature:320", "pt-BR") == (
+        "Oferta muito votada pela comunidade."
+    )
+
+
 async def test_media_download_validation_reference_counts_and_cleanup(tmp_path) -> None:
     png = b"\x89PNG\r\n\x1a\n" + b"x" * 32
 
@@ -562,6 +574,7 @@ async def test_media_download_validation_reference_counts_and_cleanup(tmp_path) 
         id="image",
         source="pelando",
         title="Image deal",
+        # Legacy media kind still found in queued deliveries from older releases.
         media=MediaReference(kind="pelando", source="pelando", url="https://img.test/a.png"),
     )
     store.enqueue_delivery(first.id, 201, promotion, "one", language="en")
