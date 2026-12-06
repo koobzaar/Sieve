@@ -284,6 +284,13 @@ def test_schema_and_prompt_require_canonical_separate_interests() -> None:
         "pt-BR",
     )
     assert "Every interest add must include a trimmed, nonempty name" in prompt
+    # The model must know what Sieve can do and how each preference is enforced.
+    assert "It cannot search stores on demand" in prompt
+    assert "never silently drop one" in prompt
+    assert "code discards it before any model sees it" in prompt
+    assert "never rely only on marketing words" in prompt
+    assert "say briefly in summary which parts it cannot do" in prompt
+    assert "Do not invent a budget" in prompt
     assert "each distinct product or category with a separate operation" in prompt
     assert "search_terms is a list of alternative product identities" in prompt
     assert "short, discriminative expressions" in prompt
