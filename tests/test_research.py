@@ -67,10 +67,12 @@ class Gemini:
         self.response = response
         self.bodies: list[dict] = []
         self.paths: list[str] = []
+        self.timeouts: list[float] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.bodies.append(json.loads(request.content))
         self.paths.append(request.url.path)
+        self.timeouts.append(request.extensions["timeout"]["read"])
         return self.response
 
 
@@ -137,7 +139,11 @@ async def prepare_all(
             },
             research_gemini=(
                 GeminiStructuredClient(
-                    api_key="secret", model=research_model, client=http, broker=broker
+                    api_key="secret",
+                    model=research_model,
+                    client=http,
+                    broker=broker,
+                    timeout_seconds=90,
                 )
                 if research_model
                 else None
@@ -321,6 +327,7 @@ async def test_research_uses_its_own_model_and_thinking_level(tmp_path) -> None:
 
     assert has_research(card)
     assert gemini.paths == ["/v1beta/models/strong:generateContent"]
+    assert gemini.timeouts == [90]
     assert gemini.bodies[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "medium"}
 
 

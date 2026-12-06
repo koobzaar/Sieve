@@ -260,6 +260,25 @@ async def test_clients_sharing_http_transport_serialize_concurrent_calls() -> No
     assert maximum_active == 1
 
 
+async def test_client_timeout_overrides_shared_http_client_default() -> None:
+    timeouts: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
+        return httpx.Response(200, json=SUCCESS)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), timeout=httpx.Timeout(5)
+    ) as http_client:
+        slow = GeminiStructuredClient(
+            api_key="x", model="gemini-test", client=http_client, timeout_seconds=90
+        )
+        assert await slow.request_json({}) == {"result": "ok"}
+
+    assert timeouts[0]["read"] == 90
+    assert timeouts[0]["connect"] == 10
+
+
 @pytest.mark.parametrize("failure", ["timeout", "server"])
 async def test_transport_and_5xx_keep_bounded_in_request_retries(
     failure: str,
