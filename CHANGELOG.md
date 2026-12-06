@@ -6,6 +6,13 @@ All notable changes to Sieve are documented here.
 
 ### Added
 
+- Research-only model settings (`gemini.research_model`, `gemini.research_thinking_level`,
+  `gemini.research_timeout_seconds`; `SIEVE_GEMINI_RESEARCH_MODEL`,
+  `SIEVE_GEMINI_RESEARCH_THINKING_LEVEL`). With `gemini-3.5-flash-lite` and minimal thinking,
+  Gemini rarely called Google Search, so research was almost never shown; a stronger model with
+  medium thinking searched every time. The research output cap may now go up to 16,384 tokens
+  because it includes thinking tokens.
+
 - Per-user delivery history (`state.delivery_dedup_seconds`, 24 hours by default): a deal already
   sent to a user is not announced again, or sent to Gemini, unless its price dropped.
 - Pelando temperature watch: a deal that becomes hot after evaluation is re-checked once for users

@@ -137,11 +137,30 @@ class Service:
             timeout_seconds=float(config.sink.get("media_timeout_seconds", 15)),
             max_bytes=int(config.sink.get("media_max_bytes", 10 * 1024 * 1024)),
         )
+        research_model = str(config.gemini.get("research_model") or config.gemini["model"])
+        research_timeout = float(
+            config.gemini.get("research_timeout_seconds") or config.gemini["timeout_seconds"]
+        )
+        self.research_gemini = (
+            GeminiStructuredClient(
+                api_key=gemini_key,
+                model=research_model,
+                provider_url=str(config.gemini["provider_url"]),
+                timeout_seconds=research_timeout,
+                retries=int(config.gemini["retries"]),
+                client=self.http,
+                broker=self.gemini_broker,
+            )
+            if research_model != str(config.gemini["model"])
+            or research_timeout != float(config.gemini["timeout_seconds"])
+            else self.presentation_gemini
+        )
         self.presenter = PromotionPresenter(
             store=self.store,
             gemini=self.presentation_gemini,
             media_resolver=self.media_resolver,
             settings=config.gemini,
+            research_gemini=self.research_gemini,
         )
         alert_destination = getattr(self.sink, "set_alert_destination", None)
         if callable(alert_destination):
