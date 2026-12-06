@@ -162,6 +162,8 @@ def test_evaluation_prompt_asks_for_a_detailed_forward_reason() -> None:
     body = evaluator._request(Promotion(id="1", source="x", title="SSD"), "ssd", "ssd")
     prompt = body["contents"][0]["parts"][0]["text"]
     assert "2 to 4 short sentences" in prompt
+    # A preferred store, brand or spec must not be treated as a hard requirement.
+    assert "never justify a discard on their own" in prompt
     assert body["generationConfig"]["maxOutputTokens"] == 320
 
 
