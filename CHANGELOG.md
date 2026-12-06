@@ -63,6 +63,12 @@ All notable changes to Sieve are documented here.
 
 - Unused `sink.format_promotion` helper and the leftover reason-stage constants in presentation.
 
+### Fixed
+
+- Each Gemini client now sends its own timeout with every request. The runtime's shared HTTP
+  client (20 s) silently overrode longer per-client timeouts, which made slower grounded research
+  time out.
+
 ## 1.1.0-beta.2 - 2026-07-28
 
 ### Added
