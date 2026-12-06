@@ -104,7 +104,7 @@
 "dialog_type.channel": "canal"
 "invitation.title": "Convite de uso único"
 "invitation.body": "Este token expira em 24 horas e desaparece após esta resposta: {token}"
-"registration.title": "Bem-vindo ao Sieve 🔒"
+"registration.title": "Bem-vindo ao Sieve!"
 "registration.body": "Você entrou por convite: o Sieve é fechado e só recebe gente escolhida a dedo.\n\nAqui eu vigio em tempo real centenas de grupos e canais de promoção do Telegram e todos os sites agregadores de ofertas, 24 horas por dia. Quando aparece algo que combina com você, eu aviso na hora, já com uma análise dizendo se a oferta vale mesmo a pena.\n\nPara começar, me diga o que você procura, do seu jeito. Por exemplo:\n• “monitor AOC 144 Hz até R$ 700, sem tela curva”\n• “SSD NVMe 1 TB até R$ 350”\n\nPode mandar listas grandes e pedidos complexos, com marcas, especificações, faixas de preço e o que você não quer: eu entendo tudo de uma vez e, se algo ficar ambíguo, eu pergunto antes de salvar. Eu não faço compras nem monto rankings: eu caço as ofertas e te entrego."
 "promotion.untitled": "Promoção sem título"
 "promotion.source": "Fonte"
