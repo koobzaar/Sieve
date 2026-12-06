@@ -76,9 +76,13 @@ async def test_private_start_redeems_once_creates_empty_profile_and_account_is_p
     assert member is not None
     member_store = SQLitePreferenceStore(state, user_id=member.id)
     assert member_store.current_snapshot().entries == ()
-    onboarding = member_store.next_outbox()[-1].text
-    assert member.id in onboarding
-    assert "preference" in onboarding.casefold()
+    welcome = member_store.next_outbox()[-1]
+    onboarding = welcome.text
+    # The welcome explains the invitation and how to start; the account ID stays in /account.
+    assert member.id not in onboarding
+    assert "invitation" in onboarding.casefold()
+    assert "tell me what you are looking for" in onboarding.casefold()
+    assert welcome.reply_markup is not None
 
     await processor.process_update(update(2, 102, 202, "/account"))
     account = member_store.next_outbox()[-1].text

@@ -1768,6 +1768,7 @@ class MultiUserCommandProcessor:
             command="",
             outcome="registered",
             text=ui.registration(member.id),
+            reply_markup=ui.menu_markup(),
         )
 
     async def process_update(self, update: Mapping[str, Any]) -> None:

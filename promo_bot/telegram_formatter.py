@@ -674,7 +674,7 @@ class TelegramFormatter:
         return self._rendered(
             "registration",
             f"<b>{self.t('registration.title')}</b>\n\n"
-            f"{self.t('registration.body', account_id=_clean(account_id, 80))}",
+            f"{self.t('registration.body')}",
         )
 
     def operational_alert(self, message: str) -> str:
