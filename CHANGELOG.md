@@ -33,6 +33,11 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- The preference interpreter prompt now explains what Sieve can and cannot do and how each
+  preference is enforced (search terms, price limits and exclusions in code; attributes and
+  context by a model). It keeps every requested preference instead of silently dropping specs,
+  avoids marketing-only search terms such as "gamer", and tells the user in its reply which
+  parts of a request Sieve cannot do.
 - A card whose post is already in the recipient's language skips the translation request and
   uses the verified facts directly; facts that exceed the card's field limits still go through
   Gemini. This saves one request per same-language delivery.
