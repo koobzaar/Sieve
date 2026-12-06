@@ -33,6 +33,9 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- A card whose post is already in the recipient's language skips the translation request and
+  uses the verified facts directly; facts that exceed the card's field limits still go through
+  Gemini. This saves one request per same-language delivery.
 - Sources are fully pluggable: each source module validates its own settings
   (`validate_settings`/`validate_runtime` hooks) and the core no longer refers to Telegram or
   Pelando. Format changes raise the generic `SourceSchemaError`. The exceptional rule applies to

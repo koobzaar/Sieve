@@ -1213,6 +1213,22 @@ class PromotionPresenter:
     async def _localize(
         self, facts: dict[str, Any], content_hash: str, language: str
     ) -> dict[str, Any]:
+        if facts["source_language"] == language:
+            # Same language: the verified facts are already the card text, so skip
+            # the translation request. Facts that exceed the card's field limits
+            # still go through Gemini, which shortens them.
+            try:
+                return validate_localization(
+                    {
+                        "offers": [
+                            {name: offer[name] for name in LOCALIZED_OFFER_FIELDS}
+                            for offer in facts["offers"]
+                        ]
+                    },
+                    facts,
+                )
+            except PresentationError:
+                pass
         cache_key = self._cache_key(
             content_hash,
             self._version("localization", "schema"),

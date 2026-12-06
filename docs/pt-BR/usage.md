@@ -63,7 +63,7 @@ normal de interesses. Um usuário sem interesses não recebe nada até ativá-la
 
 Posts de origem são bagunçados, então o texto deles nunca é copiado. Com
 `gemini.presentation_enabled` (ligado por padrão), o Gemini extrai os dados da oferta com evidência
-do post, um segundo pedido os verifica e um terceiro os traduz; o código monta o cartão. A extração
+do post, um segundo pedido os verifica e um terceiro os traduz quando o post está em outro idioma; o código monta o cartão. A extração
 fica em cache por post e a tradução por idioma, então uma oferta custa no máximo três pedidos, não
 importa quantos usuários a recebam. Cada evidência citada precisa aparecer no post, ignorando
 maiúsculas, acentos, pontuação e espaços; um dado opcional (preço, loja, cupom, destaque…) sem
