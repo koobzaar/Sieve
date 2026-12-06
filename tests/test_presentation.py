@@ -261,11 +261,18 @@ async def test_nike_cards_are_isolated_cached_and_localized_per_language(tmp_pat
         sink = CardSink()
         assert await TelegramDeliveryWorker(store, sink, presenter=presenter).drain_once() == 2
 
-    assert len(requests) == 4
+    # The pt-BR post needs no translation for the pt-BR user; only English is localized.
+    assert len(requests) == 3
     systems = [body["systemInstruction"]["parts"][0]["text"] for body in requests]
     assert sum("factual data extractor" in value for value in systems) == 1
     assert sum("independent grounding" in value for value in systems) == 1
-    assert sum("localize verified" in value for value in systems) == 2
+    assert sum("localize verified" in value for value in systems) == 1
+    localized_targets = [
+        body["contents"][0]["parts"][0]["text"]
+        for body, system in zip(requests, systems)
+        if "localize verified" in system
+    ]
+    assert '"target_language":"en"' in localized_targets[0]
     for body in requests:
         assert len(body["contents"]) == 1
         assert body["generationConfig"]["temperature"] == 0
