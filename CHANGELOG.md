@@ -13,6 +13,12 @@ All notable changes to Sieve are documented here.
   medium thinking searched every time. The research output cap may now go up to 16,384 tokens
   because it includes thinking tokens.
 
+### Fixed
+
+- Each Gemini client now sends its own timeout with every request. The runtime's shared HTTP
+  client (20 s) silently overrode longer per-client timeouts, which made slower grounded research
+  time out.
+
 - Per-user delivery history (`state.delivery_dedup_seconds`, 24 hours by default): a deal already
   sent to a user is not announced again, or sent to Gemini, unless its price dropped.
 - Pelando temperature watch: a deal that becomes hot after evaluation is re-checked once for users

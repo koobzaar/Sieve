@@ -326,8 +326,11 @@ class GeminiStructuredClient:
         self.wall_clock = wall_clock
         self.sleeper = sleeper
         self._owns_client = client is None
+        # Sent with every request so a shared client's default timeout cannot
+        # override this client's own (for example, longer grounded research).
+        self.timeout = httpx.Timeout(timeout_seconds, connect=min(10, timeout_seconds))
         self.client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout_seconds, connect=min(10, timeout_seconds)),
+            timeout=self.timeout,
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
             headers={"User-Agent": USER_AGENT},
         )
@@ -625,6 +628,7 @@ class GeminiStructuredClient:
                         self.url,
                         headers={"x-goog-api-key": self.api_key},
                         json=dict(body),
+                        timeout=self.timeout,
                     )
                     if response.is_error:
                         details = self._http_error_details(
@@ -738,6 +742,7 @@ class GeminiStructuredClient:
                         self.url,
                         headers={"x-goog-api-key": self.api_key},
                         json=dict(body),
+                        timeout=self.timeout,
                     )
                 except (
                     httpx.TimeoutException,
