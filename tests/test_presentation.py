@@ -16,6 +16,7 @@ from promo_bot.presentation import (
     coupon_codes,
     MediaError,
     MediaResolver,
+    PresentationError,
     PromotionPresenter,
     render_localized_card,
     validate_extraction,
@@ -173,6 +174,42 @@ def test_extraction_normalizes_grounded_brazilian_price_strings() -> None:
     validated = validate_extraction(extracted, NIKE_TEXT)
     assert validated["offers"][0]["current_price"]["value"] == "308"
     assert validated["offers"][0]["original_price"]["value"] == "589.00"
+
+
+def test_evidence_ignores_case_accents_punctuation_and_spacing() -> None:
+    extracted = _extraction()
+    offer = extracted["offers"][0]
+    offer["seller"]["evidence"] = "LOJA OFICIAL NIKE NO ML."
+    offer["deal_callout"]["evidence"] = "Menor  preco\nhistorico"
+    offer["product_name"]["evidence"] = "Tenis Nike Court Lite 4 (38 a 44) De R$ 589"
+
+    validated = validate_extraction(extracted, NIKE_TEXT)["offers"][0]
+
+    assert validated["seller"]["value"] == "Loja Oficial Nike no ML"
+    assert validated["deal_callout"]["value"] == "Menor preço histórico"
+
+
+def test_unsupported_optional_facts_are_dropped_but_product_name_is_required() -> None:
+    extracted = _extraction(coupons=["PRAMODA", "INVENTADO"])
+    offer = extracted["offers"][0]
+    offer["seller"]["evidence"] = "Vendido pela Amazon"
+    offer["availability"]["evidence"] = "tamanhos 34 a 37"
+    offer["highlights"] = [
+        {"value": "Frete grátis", "evidence": "frete grátis"},
+        {"value": "Menor preço", "evidence": "menor preço histórico"},
+    ]
+
+    validated = validate_extraction(extracted, NIKE_TEXT)["offers"][0]
+
+    assert validated["seller"] is None
+    assert validated["availability"] is None
+    assert [coupon["value"] for coupon in validated["coupons"]] == ["PRAMODA"]
+    assert [entry["value"] for entry in validated["highlights"]] == ["Menor preço"]
+    assert validated["current_price"]["value"] == "308"
+
+    offer["product_name"]["evidence"] = "Tênis Adidas"
+    with pytest.raises(PresentationError, match="evidence is absent"):
+        validate_extraction(extracted, NIKE_TEXT)
 
 
 async def test_nike_cards_are_isolated_cached_and_localized_per_language(tmp_path) -> None:
@@ -775,7 +812,7 @@ async def test_untrusted_or_malformed_model_objects_cannot_reach_cards(tmp_path,
             if failure == "unknown":
                 extracted["unexpected"] = "smuggled"
             elif failure == "evidence":
-                extracted["offers"][0]["seller"]["evidence"] = "not in the source"
+                extracted["offers"][0]["product_name"]["evidence"] = "not in the source"
             return _gemini_response(extracted)
         if "independent grounding" in system:
             return _gemini_response(

@@ -64,7 +64,9 @@ Source posts are messy, so their text is never copied. With `gemini.presentation
 default), Gemini extracts the offer facts with evidence from the post, a second request verifies
 them, and a third translates them; code then builds the card. Extraction is cached per post and
 translation per language, so a deal costs at most three requests however many users receive it.
-This source post:
+Each quoted evidence must appear in the post, ignoring case, accents, punctuation and spacing; an
+optional fact (price, seller, coupon, highlight…) whose evidence is missing is dropped from the
+card, and only a missing product name falls back to the plain card. This source post:
 
 ```text
 Tênis Nike Court Lite 4 (38 a 44)
