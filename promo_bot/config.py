@@ -350,6 +350,9 @@ def load_config(path: str | Path) -> AppConfig:
         "presentation_enabled": False,
         "research_enabled": False,
         "research_cap": 25,
+        "research_model": "",
+        "research_thinking_level": "",
+        "research_timeout_seconds": 0,
         "daily_cap": 400,
         "evaluation_cap": 350,
         "preference_cap": 25,
@@ -375,6 +378,23 @@ def load_config(path: str | Path) -> AppConfig:
         "low",
     }:
         raise ConfigurationError("gemini.thinking_level must be minimal or low")
+    # Research may use a stronger model with more thinking; empty values inherit.
+    gemini_settings["research_model"] = str(gemini_settings.get("research_model") or "").strip()
+    research_thinking = str(gemini_settings.get("research_thinking_level") or "").strip()
+    if research_thinking not in {"", "minimal", "low", "medium", "high"}:
+        raise ConfigurationError(
+            "gemini.research_thinking_level must be empty, minimal, low, medium or high"
+        )
+    gemini_settings["research_thinking_level"] = research_thinking
+    research_timeout = number_setting(
+        gemini_settings.get("research_timeout_seconds") or 0,
+        "gemini.research_timeout_seconds",
+    )
+    if research_timeout and not 1 <= research_timeout <= 120:
+        raise ConfigurationError(
+            "gemini.research_timeout_seconds must be 0 (inherit) or between 1 and 120"
+        )
+    gemini_settings["research_timeout_seconds"] = research_timeout
     gemini_settings["presentation_enabled"] = _boolean(
         gemini_settings.get("presentation_enabled", False),
         "gemini.presentation_enabled",
@@ -463,9 +483,13 @@ def load_config(path: str | Path) -> AppConfig:
             raise ConfigurationError(
                 f"gemini.stages.{stage_name}.max_input_chars must be between 256 and 100000"
             )
-        if not 32 <= configured["max_output_tokens"] <= 4096:
+        # Research output includes thinking tokens, which medium thinking can push
+        # past 4096 on its own.
+        maximum_output = 16_384 if stage_name == "research" else 4096
+        if not 32 <= configured["max_output_tokens"] <= maximum_output:
             raise ConfigurationError(
-                f"gemini.stages.{stage_name}.max_output_tokens must be between 32 and 4096"
+                f"gemini.stages.{stage_name}.max_output_tokens must be between 32 and "
+                f"{maximum_output}"
             )
         stages[stage_name] = configured
     gemini_settings["stages"] = stages

@@ -998,9 +998,12 @@ class PromotionPresenter:
         gemini: GeminiStructuredClient,
         media_resolver: MediaResolver,
         settings: dict[str, Any] | None = None,
+        research_gemini: GeminiStructuredClient | None = None,
     ) -> None:
         self.store = store
         self.gemini = gemini
+        # Research may use a stronger model than extraction and localization.
+        self.research_gemini = research_gemini or gemini
         self.media_resolver = media_resolver
         self.settings = settings or {}
         self.presentation_enabled = bool(
@@ -1014,6 +1017,9 @@ class PromotionPresenter:
             "research": {"max_input_chars": 4_000, "max_output_tokens": 1_024, **stages.get("research", {})},
         }
         self.thinking_level = str(self.settings.get("thinking_level", "minimal"))
+        self.research_thinking_level = str(
+            self.settings.get("research_thinking_level") or self.thinking_level
+        )
         self.research_enabled = bool(self.settings.get("research_enabled", False))
         self.research_cap = int(self.settings.get("research_cap", 25))
         self.research_sources = self.settings.get(
@@ -1192,7 +1198,7 @@ class PromotionPresenter:
             str(promotion.price),
             self._version("research", "schema"),
             self._version("research", "prompt"),
-            self.gemini.model,
+            self.research_gemini.model,
             language,
             json.dumps(self.research_sources, sort_keys=True),
         )
@@ -1222,12 +1228,12 @@ class PromotionPresenter:
                 max_chars=int(self.stage_settings["research"]["max_input_chars"]),
                 sources=self.research_sources,
             )
-            raw = await self.gemini.generate_json(
+            raw = await self.research_gemini.generate_json(
                 prompt,
                 RESEARCH_SCHEMA,
                 max_output_tokens=int(self.stage_settings["research"]["max_output_tokens"]),
                 temperature=0.2,
-                thinking_level=self.thinking_level,
+                thinking_level=self.research_thinking_level,
                 system_instruction=RESEARCH_SYSTEM_INSTRUCTION,
                 event_name=RESEARCH_EVENT,
                 schema_version=self._version("research", "schema"),
@@ -1463,3 +1469,5 @@ class PromotionPresenter:
     async def close(self) -> None:
         await self.media_resolver.close()
         await self.gemini.close()
+        if self.research_gemini is not self.gemini:
+            await self.research_gemini.close()

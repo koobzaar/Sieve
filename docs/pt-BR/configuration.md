@@ -24,11 +24,13 @@ execuções locais precisam exportar as variáveis. Segredos ficam como nomes de
 | `SIEVE_PREFERENCES_ENABLED` | `false` | Bot de preferências |
 | `SIEVE_PELANDO_ENABLED` | `false` | Fonte Pelando |
 | `SIEVE_TELEGRAM_ENABLED` | `false` | Fonte Telegram |
-| `SIEVE_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo de todas as chamadas ao Gemini |
+| `SIEVE_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo de todas as chamadas ao Gemini, exceto a pesquisa quando definida |
 | `SIEVE_GEMINI_EVALUATION_ENABLED` | `true` | Gemini decide promoções incertas |
 | `SIEVE_GEMINI_PRESENTATION_ENABLED` | `true` | Gemini organiza os dados do cartão |
 | `SIEVE_GEMINI_RESEARCH_ENABLED` | `false` | Pesquisa de produto com fontes |
 | `SIEVE_GEMINI_RESEARCH_CAP` | `25` | Relatórios de pesquisa por dia do Pacífico |
+| `SIEVE_GEMINI_RESEARCH_MODEL` | vazio | Modelo só da pesquisa (vazio = `SIEVE_GEMINI_MODEL`) |
+| `SIEVE_GEMINI_RESEARCH_THINKING_LEVEL` | vazio | `minimal`, `low`, `medium` ou `high` na pesquisa (vazio = `thinking_level`) |
 | `SIEVE_GEMINI_DAILY_CAP` | `400` | Todos os pedidos ao Gemini por dia do Pacífico |
 | `SIEVE_BM25_THRESHOLD` | `2.0` | Limiar inferior do BM25 |
 | `SIEVE_BM25_AUTO_FORWARD_THRESHOLD` | `7.0` | Limiar superior do BM25 |

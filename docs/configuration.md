@@ -22,11 +22,13 @@ boolean defaults require values of those types, string defaults stay strings (in
 | `SIEVE_PREFERENCES_ENABLED` | `false` | Preference bot |
 | `SIEVE_PELANDO_ENABLED` | `false` | Pelando source |
 | `SIEVE_TELEGRAM_ENABLED` | `false` | Telegram source |
-| `SIEVE_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model for every Gemini call |
+| `SIEVE_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model for every Gemini call except research when set |
 | `SIEVE_GEMINI_EVALUATION_ENABLED` | `true` | Gemini decides uncertain promotions |
 | `SIEVE_GEMINI_PRESENTATION_ENABLED` | `true` | Gemini organizes card facts |
 | `SIEVE_GEMINI_RESEARCH_ENABLED` | `false` | Grounded product research |
 | `SIEVE_GEMINI_RESEARCH_CAP` | `25` | Research reports per Pacific day |
+| `SIEVE_GEMINI_RESEARCH_MODEL` | empty | Research-only model (empty = `SIEVE_GEMINI_MODEL`) |
+| `SIEVE_GEMINI_RESEARCH_THINKING_LEVEL` | empty | `minimal`, `low`, `medium` or `high` for research (empty = `thinking_level`) |
 | `SIEVE_GEMINI_DAILY_CAP` | `400` | All Gemini requests per Pacific day |
 | `SIEVE_BM25_THRESHOLD` | `2.0` | Lower BM25 score |
 | `SIEVE_BM25_AUTO_FORWARD_THRESHOLD` | `7.0` | Upper BM25 score |

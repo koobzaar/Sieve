@@ -56,6 +56,13 @@ gemini:
   research_enabled: ${SIEVE_GEMINI_RESEARCH_ENABLED:-false}
   # Daily research requests; must fit in daily_cap minus evaluation and preference caps.
   research_cap: ${SIEVE_GEMINI_RESEARCH_CAP:-25}
+  # Model and thinking level for research only; empty inherits model/thinking_level.
+  # Grounded research needs a model that reliably decides to call Google Search;
+  # small models with minimal thinking often answer without searching.
+  research_model: ${SIEVE_GEMINI_RESEARCH_MODEL:-}
+  research_thinking_level: ${SIEVE_GEMINI_RESEARCH_THINKING_LEVEL:-}
+  # Thinking plus searching takes longer than the other stages (0 inherits timeout_seconds).
+  research_timeout_seconds: 90
   # Where research should look. Gemini cannot restrict Google Search to sites, so
   # "prefer" is requested in the prompt; "avoid" is also filtered out of the shown
   # sources, and a report left with no other source is not shown.
@@ -102,7 +109,8 @@ gemini:
       schema_version: promotion-research-v2
       prompt_version: promotion-research-prompt-v2
       max_input_chars: 4000
-      max_output_tokens: 1024
+      # Includes thinking tokens (medium thinking used ~3,500-4,500 per report).
+      max_output_tokens: 12288
 
 preferences:
   enabled: ${SIEVE_PREFERENCES_ENABLED:-false}

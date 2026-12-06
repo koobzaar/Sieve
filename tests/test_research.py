@@ -66,9 +66,11 @@ class Gemini:
     def __init__(self, response: httpx.Response) -> None:
         self.response = response
         self.bodies: list[dict] = []
+        self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.bodies.append(json.loads(request.content))
+        self.paths.append(request.url.path)
         return self.response
 
 
@@ -99,6 +101,8 @@ async def prepare_all(
     sources=DEFAULT_RESEARCH_SOURCES,
     users=1,
     fields=None,
+    research_model=None,
+    extra_settings=None,
 ):
     store = SQLiteStateStore(tmp_path / "state.db", media_dir=tmp_path / "media")
     accounts = [store.bootstrap_admin(telegram_user_id=1, telegram_chat_id=2)]
@@ -129,7 +133,15 @@ async def prepare_all(
                 "research_enabled": enabled,
                 "research_cap": cap,
                 "research_sources": sources,
+                **(extra_settings or {}),
             },
+            research_gemini=(
+                GeminiStructuredClient(
+                    api_key="secret", model=research_model, client=http, broker=broker
+                )
+                if research_model
+                else None
+            ),
         )
         for job in store.due_deliveries():
             cards.append(await presenter.prepare(job))
@@ -297,6 +309,30 @@ async def test_research_respects_its_daily_cap(tmp_path) -> None:
     assert has_research(cards[0]) and not has_research(cards[1])
 
 
+async def test_research_uses_its_own_model_and_thinking_level(tmp_path) -> None:
+    gemini = Gemini(gemini_response(report(), sources=["rtings.com"]))
+
+    [card] = await prepare_all(
+        tmp_path,
+        gemini,
+        research_model="strong",
+        extra_settings={"research_thinking_level": "medium"},
+    )
+
+    assert has_research(card)
+    assert gemini.paths == ["/v1beta/models/strong:generateContent"]
+    assert gemini.bodies[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "medium"}
+
+
+async def test_research_inherits_model_and_thinking_level_by_default(tmp_path) -> None:
+    gemini = Gemini(gemini_response(report(), sources=["rtings.com"]))
+
+    await prepare_all(tmp_path, gemini)
+
+    assert gemini.paths == ["/v1beta/models/test:generateContent"]
+    assert gemini.bodies[0]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+
+
 async def test_disabled_research_makes_no_request(tmp_path) -> None:
     gemini = Gemini(gemini_response(report(), sources=["zoom.com.br"]))
 
@@ -347,6 +383,47 @@ def test_research_cap_must_fit_the_daily_budget(tmp_path) -> None:
     )
     with pytest.raises(ConfigurationError, match="research_cap"):
         load_config(path)
+
+
+@pytest.mark.parametrize(
+    ("gemini", "message"),
+    [
+        ("{research_thinking_level: extreme}", "research_thinking_level"),
+        ("{research_timeout_seconds: 500}", "research_timeout_seconds"),
+        ("{stages: {research: {max_output_tokens: 20000}}}", "research.max_output_tokens"),
+        ("{stages: {extraction: {max_output_tokens: 8192}}}", "extraction.max_output_tokens"),
+    ],
+)
+def test_invalid_research_model_settings_are_rejected(tmp_path, gemini, message) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "state: {path: state.db}\n"
+        "evaluator: {factory: example:evaluator, settings: {model: m}}\n"
+        f"gemini: {gemini}\n"
+        "sink: {factory: example:sink, settings: {}}\n"
+        "sources: []\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError, match=message):
+        load_config(path)
+
+
+def test_research_model_settings_are_loaded(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "state: {path: state.db}\n"
+        "evaluator: {factory: example:evaluator, settings: {model: m}}\n"
+        "gemini: {research_model: ' strong ', research_thinking_level: high,"
+        " research_timeout_seconds: 90, stages: {research: {max_output_tokens: 12288}}}\n"
+        "sink: {factory: example:sink, settings: {}}\n"
+        "sources: []\n",
+        encoding="utf-8",
+    )
+    gemini = load_config(path).gemini
+    assert gemini["research_model"] == "strong"
+    assert gemini["research_thinking_level"] == "high"
+    assert gemini["research_timeout_seconds"] == 90
+    assert gemini["stages"]["research"]["max_output_tokens"] == 12288
 
 
 @pytest.mark.parametrize(
