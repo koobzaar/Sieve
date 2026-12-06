@@ -33,6 +33,10 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- The invitation welcome message now presents Sieve as invite-only, explains what it
+  monitors, gives example requests, says long and complex requests are understood (with a
+  question when something is ambiguous), and shows the menu. The account ID moved out of it;
+  `/account` still shows it.
 - The evaluator now treats soft preferences (a preferred store, brand or spec that still
   accepts alternatives) as caveats instead of reasons to discard; only hard limits decide.
 - The preference interpreter prompt now explains what Sieve can and cannot do and how each
