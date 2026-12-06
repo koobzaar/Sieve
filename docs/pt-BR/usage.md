@@ -65,7 +65,9 @@ Posts de origem são bagunçados, então o texto deles nunca é copiado. Com
 `gemini.presentation_enabled` (ligado por padrão), o Gemini extrai os dados da oferta com evidência
 do post, um segundo pedido os verifica e um terceiro os traduz; o código monta o cartão. A extração
 fica em cache por post e a tradução por idioma, então uma oferta custa no máximo três pedidos, não
-importa quantos usuários a recebam. Este post:
+importa quantos usuários a recebam. Cada evidência citada precisa aparecer no post, ignorando
+maiúsculas, acentos, pontuação e espaços; um dado opcional (preço, loja, cupom, destaque…) sem
+evidência sai do cartão, e só a falta do nome do produto leva ao cartão simples. Este post:
 
 ```text
 Tênis Nike Court Lite 4 (38 a 44)

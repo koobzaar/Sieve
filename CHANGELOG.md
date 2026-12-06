@@ -65,6 +65,10 @@ All notable changes to Sieve are documented here.
 
 ### Fixed
 
+- Card extraction no longer falls back to the plain card when one optional fact's evidence is not
+  an exact quote. Evidence is matched ignoring case, accents, punctuation and spacing, and an
+  unsupported optional fact (price, seller, coupon, highlight and similar) is dropped; only an
+  unsupported product name still falls back.
 - Each Gemini client now sends its own timeout with every request. The runtime's shared HTTP
   client (20 s) silently overrode longer per-client timeouts, which made slower grounded research
   time out.

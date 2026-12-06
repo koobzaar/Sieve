@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import time
+import unicodedata
 from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -26,6 +27,7 @@ from .models import (
     TelegramEntity,
 )
 from .normalization import parse_price as parse_source_price
+from .normalization import strip_accents
 from .research import (
     DEFAULT_RESEARCH_SOURCES,
     GOOGLE_SEARCH_TOOL,
@@ -363,15 +365,59 @@ def _raw_payload(promotion: Promotion, maximum: int) -> tuple[dict[str, Any], st
     return payload, searchable
 
 
-def _parse_grounded(value: Any, searchable: str, *, maximum: int = 200) -> dict[str, str] | None:
+_EVIDENCE_SEPARATORS = re.compile(r"[^0-9a-z]+")
+
+
+def _evidence_text(value: str) -> str:
+    """Comparable form: case, accents, punctuation and spacing do not matter."""
+    folded = strip_accents(unicodedata.normalize("NFKC", value).casefold())
+    return _EVIDENCE_SEPARATORS.sub(" ", folded).strip()
+
+
+def _evidence_found(evidence: str, searchable: str) -> bool:
+    if evidence in searchable:
+        return True
+    wanted = _evidence_text(evidence)
+    return bool(wanted) and f" {wanted} " in f" {_evidence_text(searchable)} "
+
+
+def _parse_grounded(
+    value: Any,
+    searchable: str,
+    *,
+    maximum: int = 200,
+    field: str = "field",
+    required: bool = True,
+) -> dict[str, str] | None:
+    """Parse a fact quoted from the source.
+
+    Evidence must appear in the source, ignoring case, accents, punctuation and
+    spacing. An optional fact whose evidence is missing is dropped instead of
+    failing the whole card, since the user still opens the original post.
+    """
     if value is None:
         return None
     item = _exact_object(value, {"value", "evidence"}, "grounded field")
     fact = _plain_field(item["value"], maximum=maximum, nullable=False)
     evidence = _plain_field(item["evidence"], maximum=300, nullable=False)
     assert fact is not None and evidence is not None
-    if evidence not in searchable:
-        raise PresentationError("evidence is absent from the original source payload")
+    raw_evidence = item["evidence"]
+    if not (
+        _evidence_found(evidence, searchable)
+        # The sanitizer joins lines without a space, so also try the raw quote.
+        or (isinstance(raw_evidence, str) and _evidence_found(raw_evidence, searchable))
+    ):
+        if required:
+            raise PresentationError("evidence is absent from the original source payload")
+        logger.info(
+            "presentation_fact_dropped",
+            extra={
+                "event": "presentation_fact_dropped",
+                "field": field,
+                "reason": "evidence_absent",
+            },
+        )
+        return None
     return {"value": fact, "evidence": evidence}
 
 
@@ -420,7 +466,9 @@ def validate_extraction(
             raise PresentationError("invalid offer category")
         parsed: dict[str, Any] = {"category": offer["category"]}
         for name in OFFER_FACT_FIELDS:
-            parsed[name] = _parse_grounded(offer[name], searchable)
+            parsed[name] = _parse_grounded(
+                offer[name], searchable, field=name, required=name == "product_name"
+            )
         if parsed["product_name"] is None:
             raise PresentationError("offer is missing a grounded product name")
         for price_field in ("current_price", "original_price"):
@@ -430,11 +478,18 @@ def validate_extraction(
         coupons = offer["coupons"]
         if not isinstance(coupons, list) or len(coupons) > 5:
             raise PresentationError("invalid coupon list")
-        parsed["coupons"] = [
-            _parse_grounded(coupon, searchable, maximum=40) for coupon in coupons
-        ]
-        if any(coupon is None for coupon in parsed["coupons"]):
+        if any(coupon is None for coupon in coupons):
             raise PresentationError("coupon cannot be null")
+        parsed["coupons"] = [
+            grounded
+            for coupon in coupons
+            if (
+                grounded := _parse_grounded(
+                    coupon, searchable, maximum=40, field="coupon", required=False
+                )
+            )
+            is not None
+        ]
         coupon_codes = [coupon["value"] for coupon in parsed["coupons"]]
         if any(
             not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", code)
@@ -446,11 +501,18 @@ def validate_extraction(
         highlights = offer["highlights"]
         if not isinstance(highlights, list) or len(highlights) > 5:
             raise PresentationError("invalid highlights")
-        parsed["highlights"] = [
-            _parse_grounded(entry, searchable, maximum=160) for entry in highlights
-        ]
-        if any(entry is None for entry in parsed["highlights"]):
+        if any(entry is None for entry in highlights):
             raise PresentationError("highlight cannot be null")
+        parsed["highlights"] = [
+            grounded
+            for entry in highlights
+            if (
+                grounded := _parse_grounded(
+                    entry, searchable, maximum=160, field="highlight", required=False
+                )
+            )
+            is not None
+        ]
         link_ids = offer["link_ids"]
         if not isinstance(link_ids, list) or len(link_ids) > 3:
             raise PresentationError("invalid offer link list")
