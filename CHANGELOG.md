@@ -33,6 +33,8 @@ All notable changes to Sieve are documented here.
 
 ### Changed
 
+- The evaluator now treats soft preferences (a preferred store, brand or spec that still
+  accepts alternatives) as caveats instead of reasons to discard; only hard limits decide.
 - The preference interpreter prompt now explains what Sieve can and cannot do and how each
   preference is enforced (search terms, price limits and exclusions in code; attributes and
   context by a model). It keeps every requested preference instead of silently dropping specs,

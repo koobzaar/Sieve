@@ -106,7 +106,11 @@ class GeminiEvaluator:
         )[:2_500]
         prompt = (
             "You evaluate promotions for one person. Use only the matched preference context below. "
-            "Return forward only when the offer concretely matches that context.\n"
+            "Return forward only when the offer concretely matches that context. Hard limits "
+            "(maximum or minimum price, required attributes, explicit exclusions) decide the "
+            "outcome; preferences phrased as priorities or preferences (a preferred store, "
+            "brand or spec that still accepts alternatives) never justify a discard on their own: "
+            "forward the offer and mention the mismatch as a caveat.\n"
             f"Write reason in {reason_language}, as plain text addressed to the person (\"you\"). "
             "For forward, write 2 to 4 short sentences: which of their interests the offer "
             "matches and why, how the price compares with any price limit or condition they set, "
