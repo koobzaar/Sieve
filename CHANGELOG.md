@@ -79,6 +79,10 @@ All notable changes to Sieve are documented here.
 
 ### Fixed
 
+- The same deal reposted by several Telegram channels (each with its own affiliate link and
+  wording) is now recognized as a duplicate: a shared model code at the same price, or very
+  similar wording at a near-equal price when no model code is present. A lower price, or a
+  different capacity or other stated spec, still counts as a new deal.
 - Card extraction no longer falls back to the plain card when one optional fact's evidence is not
   an exact quote. Evidence is matched ignoring case, accents, punctuation and spacing, and an
   unsupported optional fact (price, seller, coupon, highlight and similar) is dropped; only an

@@ -295,3 +295,47 @@ def test_ten_minute_boundary_is_exclusive(tmp_path) -> None:
     clock.value += 600
     assert state.check_near_duplicate(member.id, repost) is None
     state.close()
+
+
+def test_same_deal_reposted_by_other_channels_is_suppressed(tmp_path) -> None:
+    # Real case: one LG monitor deal reposted by five channels, each with its own
+    # affiliate short link, wording and installment notation.
+    store = SQLiteStateStore(tmp_path / "state.db")
+    user, _ = users(store)
+
+    def post(native_id, text, price, url):
+        return Promotion(
+            id=native_id, source="telegram", title="", text=text,
+            price=Decimal(price), url=url,
+        )
+
+    original = post(
+        "1", "Monitor Gamer LG 24U411B 24 FHD IPS 144Hz 1ms HDR10 FreeSync 10x sem juros "
+        "cupom OFERTATECHCASA", "476", "https://meli.la/32NmS7F",
+    )
+    model_repost = post(
+        "2", "LG 24U411B Monitor 24 IPS 144Hz 1ms FHD use o cupom OFERTATECHCASA "
+        "parcelado em 10 vezes", "476.10", "https://meli.la/2mc5eLd",
+    )
+    no_model_repost = post(
+        "3", "Monitor Gamer LG 24 IPS 144Hz 1ms por 476 parceladinho em 10x com o cupom "
+        "OFERTATECHCASA vendido pela loja oficial no ML", "476", "https://meli.la/1Uygwue",
+    )
+    other_monitor_same_price = post(
+        "4", "Monitor Gamer Philips Evnia 24 Wide IPS 144Hz 5ms FullHD preto 220V cupom "
+        "OFERTATECHCASA", "477", "https://meli.la/1EPFEg7",
+    )
+    other_model_same_price = post(
+        "5", "Monitor Gamer LG 24GS60F 24 IPS 180Hz 1ms FHD", "476", "https://meli.la/xyz",
+    )
+    much_cheaper = post(
+        "6", "LG 24U411B Monitor 24 IPS 144Hz", "429", "https://meli.la/abc",
+    )
+
+    assert store.check_near_duplicate(user.id, original) is None
+    assert store.check_near_duplicate(user.id, model_repost) == "near_duplicate:product_price"
+    assert store.check_near_duplicate(user.id, no_model_repost) == "near_duplicate:product_price"
+    assert store.check_near_duplicate(user.id, other_monitor_same_price) is None
+    assert store.check_near_duplicate(user.id, other_model_same_price) is None
+    assert store.check_near_duplicate(user.id, much_cheaper) is None
+    store.close()

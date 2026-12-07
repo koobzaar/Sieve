@@ -1202,6 +1202,9 @@ class SQLiteStateStore:
                 previous_prices and Decimal(price) >= min(previous_prices)
             ):
                 return "near_duplicate:url"
+        cross_channel = _cross_channel_duplicate(rows, price, product_tokens)
+        if cross_channel is not None:
+            return cross_channel
         if price is None or not strong_model or not model_ids:
             return None
         for row in rows:
@@ -2978,3 +2981,83 @@ class SQLiteStateStore:
         with self._lock:
             self.flush()
             self._connection.close()
+
+
+# Unit-like tokens ("144hz", "1ms", "10x", "hdr10") describe specs, not a model.
+_SPEC_TOKEN = re.compile(
+    r"^(\d+(?:[.,]\d+)?(?:hz|ms|gb|tb|mb|w|v|mah|x|p|k|pol|cm|mm|kg|g|ml|l|un|pcs|in)"
+    r"|hdr\d+|usb\d+|wifi\d+|ddr\d+|pcie\d+|gen\d+)$"
+)
+# Words that channels add around the same deal and that say nothing about the product.
+_CHANNEL_NOISE = frozenset(
+    "a ai anuncio aqui ate brl canal clique com compre comprar confira corre cupom cupons "
+    "da de desconto do e em entre esta este frete gratis grupo hoje juros link loja na no "
+    "nosso o oferta ofertas os para parcelado parceladinho pix por preco promo promocao "
+    "resgate sem telegram tempo limitado url use usem vendido whatsapp".split()
+)
+
+
+def _model_codes(tokens: set[str]) -> set[str]:
+    """Return tokens that look like a model code, such as "24u411b" or "snv3s"."""
+    return {
+        token
+        for token in tokens
+        if len(token) >= 5
+        and any(char.isdigit() for char in token)
+        and any(char.isalpha() for char in token)
+        and not _SPEC_TOKEN.match(token)
+    }
+
+
+def _price_not_lower(price: str, previous: str) -> bool:
+    """Compare whole reais, so "476" and "476.10" match but R$ 1 less is a new deal."""
+    return int(Decimal(price)) >= int(Decimal(previous))
+
+
+def _specs_conflict(tokens: set[str], previous_tokens: set[str]) -> bool:
+    """True when both posts state the same kind of spec with different values (8gb/16gb)."""
+    def by_unit(values: set[str]) -> dict[str, set[str]]:
+        grouped: dict[str, set[str]] = {}
+        for token in values:
+            if _SPEC_TOKEN.match(token):
+                unit = "".join(char for char in token if not char.isdigit())
+                grouped.setdefault(unit, set()).add(token)
+        return grouped
+
+    current, earlier = by_unit(tokens), by_unit(previous_tokens)
+    return any(
+        unit in earlier and not (values & earlier[unit])
+        for unit, values in current.items()
+    )
+
+
+def _cross_channel_duplicate(
+    rows: Sequence[sqlite3.Row], price: str | None, product_tokens: set[str]
+) -> str | None:
+    """Match the same deal reposted by another channel with its own text and link."""
+    if price is None:
+        return None
+    codes = _model_codes(product_tokens)
+    words = {token for token in product_tokens if token not in _CHANNEL_NOISE}
+    for row in rows:
+        previous_price = row["price"]
+        if previous_price is None or not _price_not_lower(price, str(previous_price)):
+            continue
+        previous_tokens = set(json.loads(str(row["product_tokens_json"])))
+        if _specs_conflict(product_tokens, previous_tokens):
+            continue
+        previous_codes = _model_codes(previous_tokens)
+        if codes and previous_codes:
+            if codes & previous_codes:
+                return "near_duplicate:product_price"
+            continue
+        # Without a model code on both sides, require a near-equal price and wording.
+        if Decimal(price) > Decimal(str(previous_price)) * Decimal("1.02"):
+            continue
+        previous_words = {
+            token for token in previous_tokens if token not in _CHANNEL_NOISE
+        }
+        smaller = min(len(words), len(previous_words))
+        if smaller >= 4 and len(words & previous_words) / smaller >= 0.6:
+            return "near_duplicate:product_price"
+    return None
